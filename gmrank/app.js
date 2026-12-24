@@ -963,6 +963,38 @@ function statRanks(p) {
     ${gradeTxt}${Object.entries(STAT_KIND).filter(([kd]) => by[kd]).map(([kd, l]) => `<p><b>${l}:</b> ${by[kd].sort((a, b) => a.rank - b.rank).map(r => `<span class="stat-rank"><span class="pill ${r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">#${r.rank}</span> <a href="#season/stat:${r.cat}:${p.pid}" title="Open the ${esc(r.c.label)} top 20">${esc(r.c.label.replace(/ per (40|game)$/, ''))}</a> <span class="muted small">${statFmt(r.cat, kd, r.val)}, of ${r.of}</span></span>`).join(' · ')}</p>`).join('')}
     <p class="small"><a href="#season">All stat leaders →</a></p>${uv}${posBlock(p)}`;
 }
+// Composite coach score: the spread metric plus record (incl. close games), injuries, and whether the top-5 minutes go to the top-5 grades
+const CC_W = { rec: 0.15, close: 0.5, inj: 0.25, rot: 0.12, rot_cap: 2 };
+function coachComposite(Z) {
+  const T = Z.teams.filter(t => t.games), mg = {};
+  Z.games.forEach(g => { const m = g.home_pts - g.away_pts; mg[g.home] = (mg[g.home] || 0) + m; mg[g.away] = (mg[g.away] || 0) - m; });
+  const injAvg = T.reduce((a, t) => a + t.injury_score / t.games, 0) / T.length;
+  const rows = T.map(t => {
+    const G = t.games, m = (mg[t.team] || 0) / G, wp = t.w / G, pyW = G * Math.min(1, Math.max(0, 0.5 + 0.033 * m));
+    const rec = CC_W.rec * (wp - 0.5) / 0.033, close = CC_W.close * (t.w - pyW) / G / 0.033;
+    const inj = CC_W.inj * (t.injury_score / G - injAvg);
+    const ps = t.players.filter(p => p.score != null && p.games >= 0.4 * G);
+    const mins = [...ps].sort((a, b) => b.mpg - a.mpg).slice(0, 5), best = ps.filter(p => p.mpg >= 10).sort((a, b) => b.score - a.score).slice(0, 5);
+    const gap = Math.max(0, best.reduce((a, p) => a + p.score, 0) - mins.reduce((a, p) => a + p.score, 0));
+    const rot = -Math.min(CC_W.rot_cap, CC_W.rot * gap);
+    const over = mins.filter(p => !best.includes(p)), under = best.filter(p => !mins.includes(p));
+    return { t, m, pyW, rec, close, inj, rot, gap, over, under, total: t.coach_per_game + rec + close + inj + rot };
+  }).sort((a, b) => b.total - a.total);
+  rows.forEach((r, i) => { r.rank = i + 1; });
+  return rows;
+}
+function coachCompTable(Z) {
+  const R = coachComposite(Z), f = v => `<td class="num ${zCls(v / 2)}">${sgn(v, 2)}</td>`;
+  const who = L => L.map(p => `${p.name} (${p.mpg} min, ${p.grade})`).join(', ');
+  return `<h3>Composite coach score (spread + record + injuries + rotation)</h3>
+    <p class="small muted">Points per game, higher is better. <b>Spread</b> is the coach score per game from the table above. <b>Record</b> = ${CC_W.rec} × (win % − .500) ÷ 0.033, the margin a record like that usually takes. <b>Close games</b> = ${CC_W.close} × (wins − wins expected from his point margin, at .500 + 0.033 per point) per game, in points: a good record with a poor spread score means he wins the close ones. <b>Injuries</b> = ${CC_W.inj} × (injury score per game − league average): more leash for coaches missing rotation players. <b>Rotation</b> docks ${CC_W.rot} per point of season score that his five most-played players (40%+ of games) trail his five best-graded (10+ min/game), capped at −${CC_W.rot_cap}; hover it for who is over- and under-played. Click a column to sort.</p>
+    <div class="table-wrap"><table class="coach-comp"><thead><tr><th>#</th><th>Team</th><th>Coach</th><th class="num">Record</th><th class="num" title="Coach score per game (over / under the spread)">Spread</th><th class="num" title="Average point margin">Margin</th><th class="num" title="Wins minus wins expected from his point margin">W vs margin</th><th class="num">Record adj</th><th class="num">Close games adj</th><th class="num">Injury adj</th><th class="num">Rotation adj</th><th class="num">Composite</th><th class="num" title="Rank by the spread coach score alone; + = moved up">Was</th></tr></thead><tbody>
+    ${R.map(r => { const t = r.t, mv = t.coach_rank - r.rank; return `<tr class="link" data-href="#season/${t.team}"><td class="rank">${r.rank}</td>
+      <td class="name"><span class="team-tag">${t.team}</span><a href="#season/${t.team}">${esc(t.team_name)}</a></td><td>${esc(t.coach || '–')}</td>
+      <td class="num">${t.w}-${t.l}</td>${f(t.coach_per_game)}<td class="num">${sgn(r.m, 1)}</td><td class="num">${sgn(t.w - r.pyW, 1)}</td>${f(r.rec)}${f(r.close)}${f(r.inj)}
+      <td class="num ${zCls(r.rot / 2)} has-tip" data-v="${r.rot.toFixed(2)}" title="${tipEsc(`Top-5 grades trail by ${r.gap.toFixed(1)}\nPlayed more than his grade: ${who(r.over) || 'none'}\nBetter grade, fewer minutes: ${who(r.under) || 'none'}`).replace(/\n/g, '&#10;')}">${sgn(r.rot, 2)}</td>
+      <td class="num strong ${zCls(r.total / 3)}">${sgn(r.total, 2)}</td><td class="num" data-v="${t.coach_rank}">#${t.coach_rank} <span class="small ${mv > 0 ? 'pos' : mv < 0 ? 'neg' : 'muted'}">${mv ? sgn(mv, 0) : '='}</span></td></tr>`; }).join('')}</tbody></table></div>`;
+}
 function gamesTable(games, team) {
   let run = 0;
   const tally = {};
@@ -1023,6 +1055,7 @@ async function renderSeason(team) {
         ${['down_good', 'down_bad', 'up_good', 'up_bad'].map(k => { const L = Z._mv(t, k);
           return `<td class="num${L.length ? ` has-tip ${k.endsWith('good') ? 'pos' : 'neg'}` : ''}" title="${L.length ? tipEsc(L.map(x => `${x.p.name}: usage ${sgn(x.d, 1)}, grade ${x.p.grade}`).join('\n')).replace(/\n/g, '&#10;') : 'none'}">${L.length}</td>`; }).join('')}
         <td class="num" data-v="${ut.hi.length + ut.mid.length / 10}"><span class="has-tip ${usgMixBand(Z._usgPct(t))}" title="${tipEsc(`20%+: ${ut.hi.map(x => `${x.p.name} ${x.u.toFixed(1)}`).join(', ') || 'none'}\n15-20%: ${ut.mid.map(x => `${x.p.name} ${x.u.toFixed(1)}`).join(', ') || 'none'}`).replace(/\n/g, '&#10;')}">${ut.hi.length}-${ut.mid.length}</span></td></tr>`; }).join('')}</tbody></table></div>
+      ${coachCompTable(Z)}
       <h3>Injury score (most injured first)</h3>
       <p class="lede">What each team's absent rotation players (projected 12+ min/game) would have added over a replacement-level fill-in, added up over every game (points per 100).</p>
       <div class="table-wrap"><table><thead><tr><th>#</th><th>Team</th><th class="num">Injury score</th><th class="num">Per game</th><th class="num">Record</th></tr></thead><tbody>
@@ -1055,6 +1088,7 @@ async function renderSeason(team) {
     pageRows(view.querySelector('#games-league table'), 20);
     pageRows(view.querySelector('table.movers-table'), 5);
     sortableTables(view, '.season-teams');
+    sortableTables(view, '.coach-comp');
     freezeCols(view.querySelector('table.season-teams'), 4);
     view.querySelectorAll('#top-seg button').forEach(b => b.addEventListener('click', () => {
       view.querySelectorAll('#top-seg button').forEach(x => x.classList.toggle('on', x === b));
