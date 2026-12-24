@@ -1524,9 +1524,10 @@ async function renderSeasonPlayer(pid) {
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Game</th><th class="num">Min</th><th class="num">Pts</th><th class="num">Reb</th><th class="num">Ast</th><th class="num">+/−</th><th class="num">Game impact</th><th class="num">Expected</th><th>Grade</th><th>Off</th><th>Def</th><th class="num">PER</th><th class="num hide-sm" title="DraftKings-style fantasy points">FP</th></tr></thead><tbody>
       ${[...p.log].reverse().map(x => `<tr class="link" data-href="#game/${x.id}"><td class="nowrap">${fmtDate(x.date)}</td><td class="nowrap"><a href="#game/${x.id}">${x.home ? 'vs' : '@'} ${x.opp}</a> <span class="muted small">${x.result} ${sgn(x.margin, 0)}</span></td>
         <td class="num">${(x.mp || 0).toFixed(0)}</td><td class="num">${x.pts ?? '–'}</td><td class="num">${x.trb ?? '–'}</td><td class="num">${x.ast ?? '–'}</td><td class="num">${sgn(x.pm, 0)}</td><td class="num">${x.bpm == null ? '–' : sgn(x.bpm, 1)}</td><td class="num">${sgn(x.exp, 1)}</td><td class="has-tip" title="${gradeWhy(x)}">${gradePill(x.grade)}</td><td class="has-tip" title="${offWhy(x)}">${gradePill(x.off_grade)}</td><td class="has-tip" title="${defWhy(x)}">${gradePill(x.def_grade)}</td><td class="num">${x.gper == null ? '–' : x.gper.toFixed(1)}</td><td class="num hide-sm">${x.fp ?? '–'}</td></tr>`).join('')}</tbody></table></div>
+    ${highsBlock(p)}
     <div id="sty-slot"></div>
     ${prof ? draftProfileBlock(prof, prof.year, I, PD) : ''}
-    ${salaryBlock(pid)}${injuryBlock(pid)}${highsBlock(p)}`;
+    ${salaryBlock(pid)}${injuryBlock(pid)}`;
   bindRowLinks(view);
   styleSlot(view, pid, prof);
   flagSlot(view, pid, p);
