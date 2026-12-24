@@ -1417,6 +1417,18 @@ function salaryBlock(pid) {
 }
 const INJ_CLS = { 'Injury prone': 'VERY_BAD', 'Missed time': 'BAD', Durable: 'GOOD' };
 const injPill = l => l ? `<span class="pill ${INJ_CLS[l]}">${esc(l)}</span>` : '';
+const HIGH_LABELS = [['pts', 'Points', 'pts'], ['fg', 'Field goals made', 'FGM'], ['fga', 'Field goals attempted', 'FGA'], ['fg3', '3-pointers made', '3PM'], ['fg3a', '3-pointers attempted', '3PA'],
+  ['ft', 'Free throws made', 'FTM'], ['fta', 'Free throws attempted', 'FTA'], ['orb', 'Offensive rebounds', 'OREB'], ['drb', 'Defensive rebounds', 'DREB'], ['trb', 'Total rebounds', 'REB'],
+  ['ast', 'Assists', 'ast'], ['stl', 'Steals', 'stl'], ['blk', 'Blocks', 'blk'], ['mp', 'Minutes', 'min']];
+function highsBlock(p) {     // season highs, one row per stat: value, then "Nx" or the game (vs/@ opponent, M/D/YY)
+  const H = p.highs;
+  if (!H || !Object.keys(H).length) return '';
+  const md = s => { const [y, m, d] = s.split('-'); return `${+m}/${+d}/${y.slice(2)}`; };
+  const val = (k, v) => k === 'mp' ? `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}` : Math.round(v);
+  return `<h3>${seasonLabel(S._season ? S._season.season : 2027)} season highs</h3>
+    <div class="table-wrap"><table class="highs"><thead><tr><th>Stat</th><th class="num">High</th><th>Game</th></tr></thead><tbody>
+    ${HIGH_LABELS.filter(([k]) => H[k]).map(([k, lab, u]) => { const h = H[k]; return `<tr><td>${lab}</td><td class="num strong">${val(k, h.val)} ${u}</td><td class="nowrap">${h.n > 1 ? `<b>${h.n}x</b>` : `<a href="#game/${h.id}">${h.home ? 'vs' : '@'} ${h.opp}</a> ${md(h.date)}`}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
 function injuryBlock(pid) {
   const a = pid && SALBY[pid] && SALBY[pid].avail;
   if (!a) return '';
@@ -1514,7 +1526,7 @@ async function renderSeasonPlayer(pid) {
         <td class="num">${(x.mp || 0).toFixed(0)}</td><td class="num">${x.pts ?? '–'}</td><td class="num">${x.trb ?? '–'}</td><td class="num">${x.ast ?? '–'}</td><td class="num">${sgn(x.pm, 0)}</td><td class="num">${x.bpm == null ? '–' : sgn(x.bpm, 1)}</td><td class="num">${sgn(x.exp, 1)}</td><td class="has-tip" title="${gradeWhy(x)}">${gradePill(x.grade)}</td><td class="has-tip" title="${offWhy(x)}">${gradePill(x.off_grade)}</td><td class="has-tip" title="${defWhy(x)}">${gradePill(x.def_grade)}</td><td class="num">${x.gper == null ? '–' : x.gper.toFixed(1)}</td><td class="num hide-sm">${x.fp ?? '–'}</td></tr>`).join('')}</tbody></table></div>
     <div id="sty-slot"></div>
     ${prof ? draftProfileBlock(prof, prof.year, I, PD) : ''}
-    ${salaryBlock(pid)}${injuryBlock(pid)}`;
+    ${salaryBlock(pid)}${injuryBlock(pid)}${highsBlock(p)}`;
   bindRowLinks(view);
   styleSlot(view, pid, prof);
   flagSlot(view, pid, p);
