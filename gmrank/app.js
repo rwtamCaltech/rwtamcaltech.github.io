@@ -1274,8 +1274,9 @@ function teamNeeds(Z) {   // every team: per family, % of this season's tracked 
 const grpOf = pid => (PERJ && PERJ[pid] && PERJ[pid].grp) || (s => !s ? null : /C/.test(s) ? 'big' : s === 'G' ? 'guard' : 'wing')(STY_BY && STY_BY[pid] && STY_BY[pid].pos);
 function inHouse(Z, t, D) {   // roster players playing little (or not at all) who have shown the missing skills, and whose minutes they could take
   if (!D.length) return [];
-  const mine = new Set(t.players.map(p => p.pid));
-  const roster = t.players.concat(Object.values(STY_BY || {}).filter(x => x.cur === t.team && !mine.has(x.pid)).map(x => ({ pid: x.pid, name: x.name, games: 0, mpg: 0 })));
+  const mine = new Set(t.players.map(p => p.pid)), now = {};   // now: the team each player has played for this season (trades included)
+  Z.teams.forEach(o => o.players.forEach(p => { now[p.pid] = o.team; }));
+  const roster = t.players.concat(Object.values(STY_BY || {}).filter(x => x.cur === t.team && !mine.has(x.pid) && (!now[x.pid] || now[x.pid] === t.team)).map(x => ({ pid: x.pid, name: x.name, games: 0, mpg: 0 })));
   const rot = t.players.filter(p => p.mpg >= 15 && p.games >= 0.4 * t.games);
   return roster.map(p => { const e = NEEDS.players[p.pid]; if (!e) return null;
     const low = p.games < 0.5 * t.games || p.mpg < 18; if (!low) return null;
