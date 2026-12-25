@@ -254,8 +254,9 @@ span.sv-elite, span.sv-good, span.sv-mid, span.sv-poor, span.sv-zero, b.sv-elite
 .sty-block { margin: 18px 0; }
 .sty-block h4 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
 .sty-row { display: grid; grid-template-columns: 80px 1fr 1fr; gap: 10px 16px; padding: 8px 0; border-top: 1px solid var(--line); align-items: start; }
+.sty-row.three { grid-template-columns: 80px 1fr 1fr 1fr; }
 .sty-k { font-weight: 700; }
-@media (max-width: 700px) { .sty-row { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .sty-row, .sty-row.three { grid-template-columns: 1fr; } }
 .sty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .sty-sm { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 4px; }
 .sty-sm figcaption { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); }

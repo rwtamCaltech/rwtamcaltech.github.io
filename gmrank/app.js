@@ -2039,9 +2039,12 @@ function styleBlock(p, X, heading = true, prof = null) {
   const live = p.labels.season_year >= X.meta.current;
   const lastWord = p.labels.season_year < X.meta.latest ? 'Latest tracked season' : 'Last season';
   const sLabel = live ? `This season (${sy}${p.blend ? `, ${Math.round(p.blend.weight * 100)}% this season / ${100 - Math.round(p.blend.weight * 100)}% his past` : ''})` : `${lastWord} (${sy}; ${seasonLabel(X.meta.current)} once tracked)`;
-  const row = (kind, i) => `<div class="sty-row"><div class="sty-k">${kind}</div>
+  const prev = live && p.labels.prev;   // a season under way: this season on top, last season and career kept alongside
+  const row = (kind, i) => `<div class="sty-row${prev ? ' three' : ''}"><div class="sty-k">${kind}</div>
+      ${prev ? `<div><div class="small muted">${sLabel}</div>${styChips(p.labels.season[i])}</div>
+      <div><div class="small muted">${p.labels.prev_year === p.labels.season_year - 1 ? 'Last season' : 'Previous tracked season'} (${seasonLabel(p.labels.prev_year)})</div>${styChips(p.labels.prev[i])}</div>` : ''}
       <div><div class="small muted">Career style</div>${styChips(p.labels.career[i])}</div>
-      <div><div class="small muted">${sLabel}</div>${styChips(p.labels.season[i])}</div></div>`;
+      ${prev ? '' : `<div><div class="small muted">${sLabel}</div>${styChips(p.labels.season[i])}</div>`}</div>`;
   const yrs = Object.keys(p.seasons);
   const gk = { Offense: 'o_pct', Defense: 'd_pct' };
   const table = (keys, title) => `<div class="table-wrap"><table class="sty-table"><thead><tr><th>${title}</th>${yrs.map(s => `<th class="num">${seasonLabel(+s)}</th>`).join('')}<th class="num">Career</th></tr></thead><tbody>
