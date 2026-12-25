@@ -1247,8 +1247,8 @@ function histPct(pid, k) {   // percentile (higher = better for the team) over h
 let NEEDS = null;
 async function needsData() { if (!NEEDS) { try { NEEDS = await getJSON('data/styles/needs.json'); } catch (e) { NEEDS = { fams: [], players: {} }; } } return NEEDS; }
 const NEED_TOP = 5;   // the biggest style deficits also feed the "who could help" match
-const NEED_BOX = { dreb: ['drb', 'trb'], oreb: ['orb', 'trb'], pass: ['ast'], secure: ['tov'], hands: ['stl'], blocks: ['blk'], three: ['fg3', '3pp'],
-  ftdraw: ['ft'], eff: ['ts', 'fgp'], disc: ['pf'] };   // the box-score team category the family overlaps with
+const NEED_BOX = { dreb: ['drb'], oreb: ['orb'], pass: ['ast'], secure: ['tov'], hands: ['stl'], blocks: ['blk'], three: ['fg3', '3pp'],
+  ftdraw: ['ft'], eff: ['ts'], disc: ['pf'] };   // the box-score team category the family overlaps with
 const minOf = p => (p.games || 0) * (p.mpg || 0);
 function teamNeeds(Z) {   // every team: per family, % of this season's tracked minutes from players with a positive label for it, ranked
   if (Z._needs) return Z._needs;
@@ -1262,8 +1262,12 @@ function teamNeeds(Z) {   // every team: per family, % of this season's tracked 
   const teams = Object.keys(out);
   F.forEach((f, i) => { const L = teams.map(k => out[k].fams[i]), avg = L.reduce((a, x) => a + x.cov, 0) / (L.length || 1);
     [...L].sort((a, b) => b.cov - a.cov || b.sc - a.sc).forEach((x, r) => { x.rank = r + 1; x.of = L.length; x.avg = avg; }); });
-  teams.forEach(k => { const T = out[k];
-    T.deficits = T.fams.filter(x => x.rank > x.of - 10).sort((a, b) => b.rank - a.rank || (b.avg - b.cov) - (a.avg - a.cov));
+  const TR = teamRates(Z);
+  teams.forEach(k => { const T = out[k], R = TR[k];
+    // the box score has the last word: no need where the overlapping team stat ranks in the top half (Lakers: 2nd in steals)
+    T.fams.forEach(x => { const b = (NEED_BOX[x.f.k] || []).filter(c => R && R[c] && R[c].rank <= 15); if (b.length) x.boxOk = b.map(c => [TEAM_CATS.find(t => t[0] === c)[1], R[c].rank]); });
+    T.overruled = T.fams.filter(x => x.rank > x.of - 10 && x.boxOk);
+    T.deficits = T.fams.filter(x => x.rank > x.of - 10 && !x.boxOk).sort((a, b) => b.rank - a.rank || (b.avg - b.cov) - (a.avg - a.cov));
     T.strengths = T.fams.filter(x => x.rank <= 5).sort((a, b) => a.rank - b.rank); });
   return (Z._needs = out);
 }
@@ -1303,6 +1307,7 @@ function teamStyleNeeds(Z, t) {
     ${TN.strengths.length ? `<p><b>Style strengths:</b> ${TN.strengths.map(x => `<span class="stat-rank"><span class="pill sv-elite">${ordinal(x.rank)}</span> ${esc(x.f.label)} <span class="muted small">${Math.round(x.cov)}% of minutes</span></span>`).join(' · ')}</p>` : ''}
     ${D.length ? `<div class="table-wrap"><table class="needs-table"><thead><tr><th>Need</th><th></th><th class="num">Rank</th><th class="num" title="Share of the team's tracked minutes from players with a positive label for it">Team minutes</th><th class="num">League avg</th><th>Who gives it now <span class="muted small">(min/g)</span></th><th>Box-score weakness too</th></tr></thead><tbody>
       ${D.map((x, n) => `<tr><td class="nowrap">${n < NEED_TOP ? '<b>' : ''}${esc(x.f.label)}${n < NEED_TOP ? '</b>' : ''}</td><td class="small muted">${side(x)}</td><td class="num"><span class="pill VERY_BAD">${ordinal(x.rank)}</span></td><td class="num">${Math.round(x.cov)}%</td><td class="num muted">${Math.round(x.avg)}%</td><td class="small">${whoNow(x)}</td><td class="small">${box(x).join(', ') || '<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No style family in the league\'s bottom 10.</p>'}
+    ${TN.overruled.length ? `<p class="small muted"><b>Not needs despite the labels:</b> ${TN.overruled.map(x => `${esc(x.f.label)} (${ordinal(x.rank)} in labelled minutes, but ${x.boxOk.map(([l, r]) => `${ordinal(r)} in ${l.toLowerCase()}`).join(', ')})`).join(' · ')}. The team gets it done by committee: from players just under the label thresholds.</p>` : ''}
     ${top.length ? `<h4>In-house fixes <span class="muted small">· roster players playing little who have shown the ${top.length} biggest needs</span></h4>
     ${H.length ? `<ul class="needs-house">${H.map(h => `<li><a href="#splayer/${h.p.pid}">${esc(h.p.name)}</a> <span class="muted small">(${h.p.games ? `${h.p.games} of ${t.games} games, ${h.p.mpg} min/g` : 'no games this season'}${h.inj ? `; out: ${esc(h.inj.injury)}` : ''})</span> has shown ${h.shows.map(([x, w]) => `<b>${esc(x.f.label)}</b> <span class="muted small">(${w})</span>`).join(', ')}.
       ${h.from ? ` ${h.inj ? 'Once healthy, minutes' : 'Minutes'} could come from <a href="#splayer/${h.from.q.pid}">${esc(h.from.q.name)}</a> <span class="muted small">(${h.from.q.mpg} min/g, ${h.shows.length > 1 ? 'averages' : 'scores'} ${Math.round(h.from.v)}/100 there this season and has no label for ${h.shows.length > 1 ? 'any of them' : 'it'})</span>, who deepens the gap.` : ''}</li>`).join('')}</ul>` : '<p class="muted small">Nobody on the roster who is playing little has shown these: the help has to come from outside (below).</p>'}
