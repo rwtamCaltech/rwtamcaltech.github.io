@@ -1028,6 +1028,7 @@ async function renderSeason(team) {
   await fantasyData(); await perData();
   await BIRTHS_P;
   if (!STY_BY) { try { STY_BY = Object.fromEntries((await styIndex()).players.filter(x => x.pid).map(x => [x.pid, x])); } catch (e) { STY_BY = {}; } }
+  await needsData();
   let jump = null;   // #season/stat:fg3pg or #season/top:def_bot opens that tab and scrolls to it
   if (team && team.includes(':')) { const [kind, key, pid] = team.split(':'); jump = { kind, key: decodeURIComponent(key), pid }; team = null; }
   const lede = `<p class="lede">Every ${seasonLabel(Z.season)} game, newest first, updated nightly (2 AM Pacific). Each team's <b>expectation</b> uses the players who actually played and their minutes: each player's expected impact is his Outlook projection (last three seasons, recency- and games-weighted; rookies from draft slot and college stats), blended with his box-score impact this season once he has ${Z.min_games} games (games ÷ (games + ${Z.season_k})). Expected margin = home − away + ${Z.home_edge} for home court (the <b>roster expectation</b>, which player grades use). The <b>spread</b> counts season form from a player's ${Z.spread_min_g || 3}rd game (games ÷ (games + ${Z.spread_k || 25})) and adds each team's average margin over that forecast so far × games ÷ (games + ${Z.form_k || 15}). <b>Coach score</b> adds up actual margin − spread for his team over its games (points), so + means the team beat the spread. The <b>injury score</b> adds up what absent rotation players would have added over a replacement-level fill-in. Click a game for its box score and player grades.</p>`;
@@ -1129,6 +1130,7 @@ async function renderSeason(team) {
     ${moverSection(Z, team)}
     ${wayOut(Z, t)}
     ${teamRanks(Z, t)}
+    ${teamStyleNeeds(Z, t)}
     ${teamFit(Z, t)}
     ${tradeInterest(Z, t)}
     <h3>Players by grade</h3>
@@ -1241,6 +1243,71 @@ function histPct(pid, k) {   // percentile (higher = better for the team) over h
   const h = PERJ && PERJ[pid] && PERJ[pid].hist, m = HIST_MAP[k]; if (!h || !h.pct || !m || h.pct[m[0]] == null) return null;
   return m[1] ? 100 - h.pct[m[0]] : h.pct[m[0]];
 }
+// Style needs: the skill families (gmrank/styles.py NEED_FAMS) a team's minutes are short of, by this season's positive labels
+let NEEDS = null;
+async function needsData() { if (!NEEDS) { try { NEEDS = await getJSON('data/styles/needs.json'); } catch (e) { NEEDS = { fams: [], players: {} }; } } return NEEDS; }
+const NEED_TOP = 5;   // the biggest style deficits also feed the "who could help" match
+const NEED_BOX = { dreb: ['drb', 'trb'], oreb: ['orb', 'trb'], pass: ['ast'], secure: ['tov'], hands: ['stl'], blocks: ['blk'], three: ['fg3', '3pp'],
+  ftdraw: ['ft'], eff: ['ts', 'fgp'], disc: ['pf'] };   // the box-score team category the family overlaps with
+const minOf = p => (p.games || 0) * (p.mpg || 0);
+function teamNeeds(Z) {   // every team: per family, % of this season's tracked minutes from players with a positive label for it, ranked
+  if (Z._needs) return Z._needs;
+  const F = NEEDS ? NEEDS.fams : [], out = {};
+  Z.teams.filter(t => t.games).forEach(t => {
+    let tot = 0; const cov = F.map(() => 0), sc = F.map(() => 0), who = F.map(() => []);
+    t.players.forEach(p => { const e = NEEDS.players[p.pid], st = e && e.s, m = minOf(p); if (!st || !m) return;
+      tot += m; F.forEach((f, i) => { if (st[1].includes(i)) { cov[i] += m; who[i].push(p); } sc[i] += m * (st[0][i] ?? 0); }); });
+    out[t.team] = { tot, fams: F.map((f, i) => ({ i, f, cov: tot ? 100 * cov[i] / tot : 0, sc: tot ? sc[i] / tot : 0, who: who[i].sort((a, b) => minOf(b) - minOf(a)) })) };
+  });
+  const teams = Object.keys(out);
+  F.forEach((f, i) => { const L = teams.map(k => out[k].fams[i]), avg = L.reduce((a, x) => a + x.cov, 0) / (L.length || 1);
+    [...L].sort((a, b) => b.cov - a.cov || b.sc - a.sc).forEach((x, r) => { x.rank = r + 1; x.of = L.length; x.avg = avg; }); });
+  teams.forEach(k => { const T = out[k];
+    T.deficits = T.fams.filter(x => x.rank > x.of - 10).sort((a, b) => b.rank - a.rank || (b.avg - b.cov) - (a.avg - a.cov));
+    T.strengths = T.fams.filter(x => x.rank <= 5).sort((a, b) => a.rank - b.rank); });
+  return (Z._needs = out);
+}
+const grpOf = pid => (PERJ && PERJ[pid] && PERJ[pid].grp) || (s => !s ? null : /C/.test(s) ? 'big' : s === 'G' ? 'guard' : 'wing')(STY_BY && STY_BY[pid] && STY_BY[pid].pos);
+function inHouse(Z, t, D) {   // roster players playing little (or not at all) who have shown the missing skills, and whose minutes they could take
+  if (!D.length) return [];
+  const mine = new Set(t.players.map(p => p.pid));
+  const roster = t.players.concat(Object.values(STY_BY || {}).filter(x => x.cur === t.team && !mine.has(x.pid)).map(x => ({ pid: x.pid, name: x.name, games: 0, mpg: 0 })));
+  const rot = t.players.filter(p => p.mpg >= 15 && p.games >= 0.4 * t.games);
+  return roster.map(p => { const e = NEEDS.players[p.pid]; if (!e) return null;
+    const low = p.games < 0.5 * t.games || p.mpg < 18; if (!low) return null;
+    const shows = D.map(x => { const i = x.i;
+      if (e.s && p.games >= 10) return e.s[1].includes(i) ? [x, 'this season'] : null;   // a real sample this season decides it
+      if (e.s && e.s[1].includes(i)) return [x, 'this season'];
+      if (e.l && e.l[1].includes(i)) return [x, seasonLabel(e.ly)];
+      if (e.c[1].includes(i)) return [x, 'career']; return null; }).filter(Boolean);
+    if (!shows.length) return null;
+    const g = grpOf(p.pid), is = shows.map(([x]) => x.i);   // who gives the minutes back: same position group, weakest in these families
+    const ok = q => !q.grade || q.grade === 'N/A' || (!gAtLeast(q.grade, 'B+') &&   // never bench a player grading B+ or better,
+      (p.games < 0.25 * t.games || !p.grade || p.grade === 'N/A' || !gAtLeast(q.grade, p.grade) || q.grade === p.grade));   // nor one grading above a healthy candidate
+    const from = rot.filter(q => q.pid !== p.pid && grpOf(q.pid) === g && ok(q)).map(q => { const st = NEEDS.players[q.pid] && NEEDS.players[q.pid].s;
+      const v = st ? is.reduce((a, i) => a + (st[0][i] ?? 0), 0) / is.length : null, has = st ? is.filter(i => st[1].includes(i)).length : 0;
+      return { q, v, has }; }).filter(x => x.v != null && x.has === 0 && x.v < 40).sort((a, b) => a.v - b.v)[0] || null;
+    const inj = SALBY && SALBY[p.pid] && SALBY[p.pid].avail && SALBY[p.pid].avail.current;
+    return { p, shows, from, inj, n: shows.length };
+  }).filter(Boolean).sort((a, b) => b.n - a.n || minOf(a.p) - minOf(b.p)).slice(0, 6);
+}
+function teamStyleNeeds(Z, t) {
+  const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team]; if (!TN || !TN.tot) return '';
+  const R = teamRates(Z)[t.team], badBox = new Set(R ? TEAM_CATS.filter(c => R[c[0]].rank > R[c[0]].of - 10).map(c => c[0]) : []);
+  const D = TN.deficits, top = D.slice(0, NEED_TOP), H = inHouse(Z, t, top);
+  const side = x => x.f.side === 'o' ? 'Off' : 'Def';
+  const whoNow = x => x.who.length ? x.who.slice(0, 4).map(p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a> <span class="muted">${p.mpg}</span>`).join(', ') : '<span class="muted">nobody</span>';
+  const box = x => (NEED_BOX[x.f.k] || []).filter(k => badBox.has(k)).map(k => TEAM_CATS.find(c => c[0] === k)[1]);
+  return `<h3>Style needs <span class="muted small">· this season's player labels, weighted by minutes, ranked among the 30 teams</span></h3>
+    <p class="lede">For each skill, the share of the team's tracked minutes this season played by someone whose <a href="#styles">player style</a> labels show it (e.g. <i>fast feet</i>, <i>clears the boards</i>, <i>good rim pressure</i>). The bottom-10 ranks are the needs; the ${NEED_TOP} biggest also count in <b>Who could help</b> below.</p>
+    ${TN.strengths.length ? `<p><b>Style strengths:</b> ${TN.strengths.map(x => `<span class="stat-rank"><span class="pill sv-elite">${ordinal(x.rank)}</span> ${esc(x.f.label)} <span class="muted small">${Math.round(x.cov)}% of minutes</span></span>`).join(' · ')}</p>` : ''}
+    ${D.length ? `<div class="table-wrap"><table class="needs-table"><thead><tr><th>Need</th><th></th><th class="num">Rank</th><th class="num" title="Share of the team's tracked minutes from players with a positive label for it">Team minutes</th><th class="num">League avg</th><th>Who gives it now <span class="muted small">(min/g)</span></th><th>Box-score weakness too</th></tr></thead><tbody>
+      ${D.map((x, n) => `<tr><td class="nowrap">${n < NEED_TOP ? '<b>' : ''}${esc(x.f.label)}${n < NEED_TOP ? '</b>' : ''}</td><td class="small muted">${side(x)}</td><td class="num"><span class="pill VERY_BAD">${ordinal(x.rank)}</span></td><td class="num">${Math.round(x.cov)}%</td><td class="num muted">${Math.round(x.avg)}%</td><td class="small">${whoNow(x)}</td><td class="small">${box(x).join(', ') || '<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No style family in the league\'s bottom 10.</p>'}
+    ${top.length ? `<h4>In-house fixes <span class="muted small">· roster players playing little who have shown the ${top.length} biggest needs</span></h4>
+    ${H.length ? `<ul class="needs-house">${H.map(h => `<li><a href="#splayer/${h.p.pid}">${esc(h.p.name)}</a> <span class="muted small">(${h.p.games ? `${h.p.games} of ${t.games} games, ${h.p.mpg} min/g` : 'no games this season'}${h.inj ? `; out: ${esc(h.inj.injury)}` : ''})</span> has shown ${h.shows.map(([x, w]) => `<b>${esc(x.f.label)}</b> <span class="muted small">(${w})</span>`).join(', ')}.
+      ${h.from ? ` ${h.inj ? 'Once healthy, minutes' : 'Minutes'} could come from <a href="#splayer/${h.from.q.pid}">${esc(h.from.q.name)}</a> <span class="muted small">(${h.from.q.mpg} min/g, ${h.shows.length > 1 ? 'averages' : 'scores'} ${Math.round(h.from.v)}/100 there this season and has no label for ${h.shows.length > 1 ? 'any of them' : 'it'})</span>, who deepens the gap.` : ''}</li>`).join('')}</ul>` : '<p class="muted small">Nobody on the roster who is playing little has shown these: the help has to come from outside (below).</p>'}
+    <p class="small muted">"Playing little": under half the team's games or under 18 min/game, including rostered players with no games. A player with 10+ games counts only for skills his labels show this season; otherwise last season's or his career labels count. Minutes come from a rotation player (15+ min, 40%+ of games) in the same position group with no label for those skills and the lowest average score in them (under 40), grading below B+ and, unless the candidate has missed most of the season, not above him.</p>` : ''}`;
+}
 function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable fits)}
   Z._fit = Z._fit || {};
   if (Z._fit[t.team]) return Z._fit[t.team];
@@ -1262,14 +1329,19 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
     if (r.team === t.team || !r.contract || r.contract.tag !== 'Toxic contract' || !p || !p.grade || p.grade === 'N/A') return;
     if (!gAtLeast(p.grade, 'B-') && (p.grade_pct ?? 100) < 50) tag(r.pid, `Toxic contract, grading ${p.grade}`); });
   const W = bad.map(c => c[4]);
-  const ALL = Object.entries(src).map(([pid, tags]) => { const p = who[pid]; if (!p || !W.length) return null;
-    const ps = W.map(k => [k, posPct(pid, k)]).filter(x => x[1] != null); if (ps.length < Math.ceil(W.length / 2)) return null;
-    const match = ps.reduce((a, x) => a + x[1], 0) / W.length;   // missing categories count as 0
+  const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team], S = TN ? TN.deficits.slice(0, NEED_TOP) : [];
+  const styleFit = (e, which) => { const st = e && e[which]; return { v: S.map(x => st ? st[0][x.i] ?? 0 : 0), fills: st ? S.filter(x => st[1].includes(x.i)).map(x => x.f.label) : [] }; };
+  const ALL = Object.entries(src).map(([pid, tags]) => { const p = who[pid]; if (!p || !(W.length + S.length) || !PERJ[pid]) return null;
+    const ps = W.map(k => [k, posPct(pid, k)]).filter(x => x[1] != null); if (W.length && ps.length < Math.ceil(W.length / 2)) return null;
+    const sf = styleFit(NEEDS && NEEDS.players[pid], 's');
+    if (!W.length && !(NEEDS && NEEDS.players[pid] && NEEDS.players[pid].s)) return null;
+    // box-score weak categories (missing count as 0) and the biggest style needs (his 0-100 score in each), averaged
+    const match = (ps.reduce((a, x) => a + x[1], 0) + sf.v.reduce((a, v) => a + v, 0)) / (W.length + S.length);
     const helps = ps.filter(x => x[1] >= 75).map(x => TEAM_CATS.find(c => c[4] === x[0])[1]);
     const sal = SALBY[pid] && SALBY[pid].contract;
-    return { p, tags: [...tags], match, helps, grp: PERJ[pid].grp, sal }; }).filter(Boolean).sort((a, b) => b.match - a.match);
-  const C = ALL.slice(0, 12);   // plus the 3 best-fitting struggling toxic contracts (50%+ match) if they missed the top 12
-  ALL.slice(12).filter(x => x.tags.some(g => g.startsWith('Toxic')) && x.match >= 50).slice(0, 3).forEach(x => C.push(x));
+    return { p, tags: [...tags], match, helps, fills: sf.fills, grp: PERJ[pid].grp, sal }; }).filter(Boolean).sort((a, b) => b.match - a.match);
+  const C = ALL.slice(0, 20);   // plus the 3 best-fitting struggling toxic contracts (50%+ match) if they missed the top 12
+  ALL.slice(20).filter(x => x.tags.some(g => g.startsWith('Toxic')) && x.match >= 50).slice(0, 3).forEach(x => C.push(x));
   // minutes well down and nothing to show for it this season: match on his last two full seasons instead
   const inC = new Set(C.map(x => x.p.pid)), cur = Object.fromEntries(ALL.map(x => [x.p.pid, x.match]));
   const H = Z.teams.filter(o => o.team !== t.team).flatMap(o => minutesDown(Z, o)).map(d => { const pid = d.p.pid, h = PERJ && PERJ[pid] && PERJ[pid].hist;
@@ -1279,32 +1351,34 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
     const by = {}; W.forEach(k => { const m = HIST_MAP[k]; if (m) (by[m[0]] = by[m[0]] || []).push(k); });
     const ps = Object.entries(by).map(([hk, ks]) => [hk, ks, histPct(pid, ks[0])]).filter(x => x[2] != null);
     if (!ps.length || ps.length < Math.ceil(Object.keys(by).length / 2)) return null;
-    const match = ps.reduce((a, x) => a + x[2], 0) / ps.length;   // averaged over the proxies the old seasons can measure
+    const sf = styleFit(NEEDS && NEEDS.players[pid], 'l');   // style needs judged on his last tracked season
+    const match = (ps.reduce((a, x) => a + x[2], 0) + sf.v.reduce((a, v) => a + v, 0)) / (ps.length + S.length);   // the proxies the old seasons can measure
     const helps = ps.filter(x => x[2] >= 75).map(x => `${x[1].map(k => TEAM_CATS.find(c => c[4] === k)[1]).join(' / ')} <span class="muted">(${HIST_LAB[x[0]]} ${ordn(Math.round(x[2]))})</span>`);
-    return { p: d.p, d, h, tags: ['Minutes well down', 'historical fit'], match, cur: cur[pid] ?? null, n: ps.length, helps, grp: PERJ[pid].grp, sal: SALBY[pid] && SALBY[pid].contract, hist: true };
+    return { p: d.p, d, h, tags: ['Minutes well down', 'historical fit'], match, cur: cur[pid] ?? null, n: ps.length, helps, fills: sf.fills, grp: PERJ[pid].grp, sal: SALBY[pid] && SALBY[pid].contract, hist: true };
   }).filter(x => x && x.match >= 55).sort((a, b) => b.match - a.match).slice(0, 8);
-  return (Z._fit[t.team] = { T, good, bad, C, H, W });
+  return (Z._fit[t.team] = { T, good, bad, C, H, W, S });
 }
 function teamFit(Z, t) {
   const F = fitCandidates(Z, t); if (!F) return '';
-  const { T, good, bad, C, H, W } = F, fmt = (k, v) => (TEAM_FMT[k] || (x => x.toFixed(1)))(v);
+  const { T, good, bad, C, H, W, S } = F, fmt = (k, v) => (TEAM_FMT[k] || (x => x.toFixed(1)))(v);
   const li = (L, cls) => L.length ? L.map(c => `<span class="stat-rank"><span class="pill ${cls}">${ordinal(T[c[0]].rank)}</span> ${c[1]} <span class="muted small">${fmt(c[0], T[c[0]].v)}</span></span>`).join(' · ') : '<span class="muted">none</span>';
   const pc = m => m >= 75 ? 'sv-elite' : m >= 60 ? 'sv-good' : m >= 45 ? 'sv-mid' : '';
   return `<h3>Team strengths and weaknesses <span class="muted small">· ranks among the 30 teams this season (top / bottom 10)</span></h3>
     <p><b>Strengths:</b> ${li(good, 'sv-elite')}</p>
     <p><b>Weaknesses:</b> ${li(bad, 'VERY_BAD')}</p>
     <p class="small muted">Per game from the current roster's box scores (players who moved count for their current team); turnover rate = TOV ÷ (FGA + 0.44 × FTA + TOV); fewer turnovers and fouls rank higher. Usage isn't ranked for teams (a team always uses 100% of its plays).</p>
-    ${bad.length ? `<h4>Who could help with the weaknesses</h4>
-    <p class="lede">Attainable players on other teams: <a href="#salary">prospective free agents and expiring contracts / trade chips</a>, toxic contracts on players grading C+ or worse (below the 50th percentile), players whose minutes are well down, and players fading with less of the ball or biting off more than they can chew who didn't just join their team. <b>Match</b> = his average percentile against his own position group (guards, wings or bigs, qualified players this season) in the team's weak categories (${bad.map(c => c[1]).join(', ')}); a category he can't be measured in counts as 0. Players with under 100 minutes this season are left out, except as historical fits.</p>
+    ${bad.length || S.length ? `<h4>Who could help with the weaknesses</h4>
+    <p class="lede">Attainable players on other teams: <a href="#salary">prospective free agents and expiring contracts / trade chips</a>, toxic contracts on players grading C+ or worse (below the 50th percentile), players whose minutes are well down, and players fading with less of the ball or biting off more than they can chew who didn't just join their team. <b>Match</b> = his average percentile against his own position group (guards, wings or bigs, qualified players this season) in the team's weak categories (${bad.map(c => c[1]).join(', ') || 'none'}), averaged with his 0–100 <a href="#styles">style</a> score (against his position, this season) in its ${S.length} biggest style needs (${S.map(x => x.f.label).join(', ') || 'none'}); a category he can't be measured in counts as 0, so filling more of the needs ranks higher. <b>Fills style needs</b> lists the needs his labels show. Players with under 100 minutes this season are left out, except as historical fits.</p>
     <p class="small"><b>Historical fits</b> (marked <span class="pill sv-mid">on history</span>): players whose minutes are well down and whose small sample this season shows nothing (no current match, or under 50%; those with 100+ minutes grading B or better are doing well in limited minutes and stay judged on this season) are matched on Basketball-Reference rates over their last two 500+ minute seasons of the past three, as percentiles among their position group. Proxies: rebounds → rebound %, assists → assist %, steals → steal %, blocks → block %, points → usage, 3-pointers → 3PA rate, free throws → FT rate, FG% / TS% → true shooting, turnovers → turnover % (low is good); fouls, 3P% and FT% aren't measured, so their match averages the proxies that are, each once (${new Set(W.filter(k => HIST_MAP[k]).map(k => HIST_MAP[k][0])).size} here); 55%+, up to 8.</p>
     ${C.concat(H).some(costly) ? `<p class="small fit-costly-note"><b>Red rows:</b> players grading B− or better whose minutes are <i>not</i> well down. They are playing well, so their team may not want to move them, or getting them may cost more (picks, a better player, taking on salary).</p>` : ''}
-    <div class="table-wrap"><table class="fit-table"><thead><tr><th>Player</th><th>Team</th><th>Why attainable</th><th>Pos group</th><th class="num">Min / game</th><th class="num">Salary</th><th class="num">Match</th><th>Top 25% of his position in</th><th>Style, last tracked season</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="fit-table"><thead><tr><th>Player</th><th>Team</th><th>Why attainable</th><th>Pos group</th><th class="num">Min / game</th><th class="num">Salary</th><th class="num">Match</th><th>Top 25% of his position in</th><th>Fills style needs</th><th>Style, last tracked season</th></tr></thead><tbody>
       ${C.concat(H).sort((a, b) => b.match - a.match).map(x => `<tr class="${costly(x) ? 'fit-costly' : ''}"><td class="nowrap"><a href="#splayer/${x.p.pid}">${esc(x.p.name)}</a> ${gradePill(x.p.grade)}</td><td><span class="team-tag">${x.p.team}</span></td>
         <td class="small">${x.hist ? `Minutes well down<br>Historical fit: ${x.h.seasons.map(seasonLabel).join(', ')} <span class="muted">(${x.h.mp} min)</span>` : x.tags.map(esc).join('<br>')}</td><td>${x.grp}</td>
         <td class="num">${x.p.mpg}${x.hist ? ` <span class="muted small">(was ${Math.max(x.d.last ?? 0, x.d.m3 ?? 0).toFixed(1)})</span>` : ''}</td><td class="num">${x.sal ? money(x.sal.salary) : '–'}</td>
         <td class="num"><span class="pill ${pc(x.match)}">${Math.round(x.match)}%</span>${x.hist ? `<br><span class="pill sv-mid small">on history</span>${x.cur != null ? `<br><span class="muted small">now ${Math.round(x.cur)}%</span>` : ''}` : ''}</td>
         <td class="small">${x.helps.length ? (x.hist ? 'then: ' : '') + x.helps.join(', ') : '<span class="muted">–</span>'}</td>
-        <td class="small">${(st => st ? `${st.off && st.off.length ? `<b>O:</b> ${st.off.map(esc).join(', ')}` : ''}${st.def && st.def.length ? `<br><b>D:</b> ${st.def.map(esc).join(', ')}` : ''} <span class="muted">(${seasonLabel(st.last)})</span>` : '<span class="muted">–</span>')(STY_BY && STY_BY[x.p.pid])}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No attainable players measured yet.</td></tr>'}</tbody></table></div>` : ''}`;
+        <td class="small">${x.fills && x.fills.length ? (x.hist ? 'then: ' : '') + x.fills.map(esc).join(', ') : '<span class="muted">–</span>'}</td>
+        <td class="small">${(st => st ? `${st.off && st.off.length ? `<b>O:</b> ${st.off.map(esc).join(', ')}` : ''}${st.def && st.def.length ? `<br><b>D:</b> ${st.def.map(esc).join(', ')}` : ''} <span class="muted">(${seasonLabel(st.last)})</span>` : '<span class="muted">–</span>')(STY_BY && STY_BY[x.p.pid])}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No attainable players measured yet.</td></tr>'}</tbody></table></div>` : ''}`;
 }
 // playing well and not squeezed out of the rotation: his team may not sell, or he may cost more
 const costly = x => !x.tags.includes('Minutes well down') && x.p.grade && x.p.grade !== 'N/A' && gAtLeast(x.p.grade, 'B-');
