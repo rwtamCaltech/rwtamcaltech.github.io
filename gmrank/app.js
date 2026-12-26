@@ -813,6 +813,7 @@ const TRACK_CATS = [
   ['fb', 'Transition scoring', 'toff', t => t.fb, true, true, 'pct', 'share of his points on fast breaks'],
   ['rimpro', 'Rim protector vs position', 'tpos', null, true, true, 'pctl', 'average of his percentiles within his position group (guards, wings or bigs) in rim protection and block % (2+ rim contests a game)'],
   ['poa', 'Point-of-attack defender', 'tpos', null, true, true, 'pctl', 'guards only: average of his percentiles among guards in shot defense, contests per 36 minutes and foot speed (4+ contests a game)']];
+const CONS_DROP = 2;   // PER points below his baseline that keep a steady player off the steadiest list
 const TRACK_BY = Object.fromEntries(TRACK_CATS.map(c => [c[0], c]));
 const trackFmt = (f, v) => f === 'pts' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : f === 'mph' ? v.toFixed(2) : f === 'int' ? String(Math.round(v)) : f === 'pct' ? `${v.toFixed(1)}%` : f === 'pctl' ? String(Math.round(v)) : v.toFixed(1);
 const statFmt = (k, kind, v) => TRACK_BY[k] ? trackFmt(TRACK_BY[k][6], v) : k === 'fval' ? sgn(v, 2) : kind === 'ratio' ? v.toFixed(2) : `${v.toFixed(1)}${kind === 'pct' || k === 'usg' ? '%' : ''}`;
@@ -844,15 +845,19 @@ function ensureExtra(Z) {
     const rp1 = pctIn(rimQ, t => t.rim_d == null ? null : -t.rim_d), rp2 = pctIn(rimQ, t => t.blk);
     const pa1 = pctIn(poaQ, t => t.shot_d == null ? null : -t.shot_d), pa2 = pctIn(poaQ, t => t.shot36), pa3 = pctIn(poaQ, t => t.speed);
     const avg = a => a.includes(null) ? null : a.reduce((x, y) => x + y, 0) / a.length;
+    const consDrop = p => { const b = p.prod_parts && p.prod_parts.base; return b != null && p.per != null && p.per - b <= -CONS_DROP ? +(p.per - b).toFixed(1) : null; };
     const consQ = new Set(Q.filter(p => p.per >= 10 && p.per_sd != null));
     const comp = { cons: p => consQ.has(p) ? p.per_sd : null, rimpro: p => rimQ.includes(p) ? avg([rp1(p), rp2(p)]) : null, poa: p => poaQ.includes(p) ? avg([pa1(p), pa2(p), pa3(p)]) : null };
     Z._trackBot = {};
     TRACK_CATS.forEach(([k, label, kind, f, hi, bot]) => {
       if (k !== 'cons' && !TQ.length) return;   // no tracking file yet
       const vals = (k === 'cons' ? Q : TQ).map(p => [p, comp[k] ? comp[k](p) : f(TT[p.pid])]).filter(x => x[1] != null).sort((a, b) => hi ? b[1] - a[1] : a[1] - b[1]);
-      Z.stat_leaders[k] = vals.slice(0, 20).map(([p, v]) => row(p, v));
+      // steadiest list: not a player who is steady at a lower level, 2+ PER below his baseline (last three seasons, as in the production grade)
+      const tv = k === 'cons' ? vals.filter(([p]) => consDrop(p) == null) : vals;
+      if (k === 'cons') { Z._consDown = {}; vals.slice(0, 20).forEach(([p, v], i) => { if (consDrop(p) != null) Z._consDown[p.pid] = { rank: i + 1, drop: consDrop(p), val: v }; }); }
+      Z.stat_leaders[k] = tv.slice(0, 20).map(([p, v]) => row(p, v));
       if (!M.cats.some(c => c.key === k)) M.cats.push({ key: k, label, kind });
-      add(k, vals);
+      add(k, tv);
       const bv = k === 'cons' ? vals.filter(([p]) => p.mpg >= 15) : vals;   // most up-and-down: 15+ min/game only
       if (bot) { Z._trackBot[k] = bv.slice(-20).reverse().map(([p, v]) => row(p, v)); add(k, bv, true); }
     });
@@ -867,7 +872,7 @@ function statTable(Z, k) {
     const tb = (rows, bad) => `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th><th class="num">${esc(c.label)}</th></tr></thead><tbody>
       ${rows.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${bad ? `${ordinal(i + 1)} worst` : i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td><td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
     const B = (Z._trackBot || {})[k];
-    return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}${k === 'cons' ? `; qualified players (${Math.round(100 * Z.stat_meta.games)}%+ of team games, ${Z.stat_meta.mpg}+ min/game). Single-game PER is clipped to −10..50. Top 20 = steadiest, bottom 20 = most up-and-down among those playing 15+ min/game. From the box scores` : '. nba.com tracking'}, refreshed nightly.</p><h4>Top 20</h4>${tb(L)}${B ? `<h4>Bottom 20</h4>${tb(B, true)}` : ''}`;
+    return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}${k === 'cons' ? `; qualified players (${Math.round(100 * Z.stat_meta.games)}%+ of team games, ${Z.stat_meta.mpg}+ min/game). Single-game PER is clipped to −10..50. Top 20 = steadiest, leaving out players steady at a lower level (PER ${CONS_DROP}+ below their baseline: last three seasons, minutes-weighted, shrunk toward 13); bottom 20 = most up-and-down among those playing 15+ min/game. From the box scores` : '. nba.com tracking'}, refreshed nightly.</p><h4>Top 20</h4>${tb(L)}${B ? `<h4>Bottom 20</h4>${tb(B, true)}` : ''}`;
   }
   return `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th>${pct ? '<th class="num">Attempts / game</th>' : ''}<th class="num">${esc(c.label || k)}</th></tr></thead><tbody>
     ${L.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td>${pct ? `<td class="num">${x.att}</td>` : ''}<td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -1000,6 +1005,7 @@ function statRanks(p) {
   const G = XR.filter(r => GRADE_LAB[r.cat] && !r.bottom), B = XR.filter(r => GRADE_LAB[r.cat] && r.bottom);
   const gLine = (L, bad) => L.map(r => `<span class="stat-rank"><span class="pill ${bad ? 'VERY_BAD' : r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">${bad ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> <a href="#season/top:${({ grade: 'score', off: 'off', def: 'def' })[r.cat]}${bad && r.cat !== 'grade' ? '_bot' : ''}:${p.pid}" title="Open the leaderboard">${GRADE_LAB[r.cat]}</a> <span class="muted small">score ${sgn(r.val, 1)}, of ${r.of}</span></span>`).join(' · ');
   const gradeTxt = (G.length ? `<p><b>Season grades, top 20:</b> ${gLine(G)}</p>` : '') + (B.length ? `<p class="bottom20"><b>Bottom 20:</b> ${gLine(B, true)}</p>` : '')
+    + ((S._season._consDown || {})[p.pid] ? `<p class="small muted">Steady (PER standard deviation ${S._season._consDown[p.pid].val.toFixed(1)}), but down ${Math.abs(S._season._consDown[p.pid].drop).toFixed(1)} PER from his baseline, so he's left off the <a href="#season/stat:cons:${p.pid}">PER consistency</a> top 20.</p>` : '')
     + (TB.length ? `<p class="bottom20"><b>Bottom 20:</b> ${TB.sort((a, b) => a.rank - b.rank).map(r => `<span class="stat-rank"><span class="pill VERY_BAD">${ordinal(r.rank)} worst</span> <a href="#season/stat:${r.cat}:${p.pid}">${esc(TRACK_BY[r.cat][1])}</a> <span class="muted small">${statFmt(r.cat, '', r.val)}</span></span>`).join(' · ')}</p>` : '');
   const uv = usgRead(p);
   if (!R.length && !gradeTxt) {   // nothing to list: say whether he qualifies at all
