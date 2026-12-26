@@ -1040,16 +1040,37 @@ function coachComposite(Z) {
     return { t, m, pyW, rec, close, inj, rot, gap, over, under, total: t.coach_per_game + rec + close + inj + rot };
   }).sort((a, b) => b.total - a.total);
   rows.forEach((r, i) => { r.rank = i + 1; });
+  // each part's rank among the teams (1 = best) for the coach tooltip's strengths / weaknesses
+  const parts = { spread: r => r.t.coach_per_game, rec: r => r.rec, close: r => r.close, inj: r => r.inj, rot: r => r.rot };
+  Object.entries(parts).forEach(([k, f]) => [...rows].sort((a, b) => f(b) - f(a)).forEach((r, i) => { (r.prk = r.prk || {})[k] = i + 1; }));
   return rows;
+}
+const CC_STRONG = 10, CC_WEAK = 21, CC_MIN = 0.1;   // top / bottom third, and at least 0.1 pt/game either way
+function coachTip(r, n) {   // strengths and weaknesses from the composite's parts
+  const t = r.t, k = r.prk, W = r.t.w - r.pyW, S = [], B = [], O = [];
+  const put = (key, v, good, bad, mid) => (k[key] <= CC_STRONG && v >= CC_MIN ? S.push(good) : k[key] >= CC_WEAK && v <= -CC_MIN ? B.push(bad) : O.push(mid));
+  const rk = key => `${ordinal(k[key])} of ${n}`;
+  put('spread', t.coach_per_game, `beats the spread: ${sgn(t.coach_per_game, 2)}/game over what his players should produce (${rk('spread')})`,
+    `under the spread: ${sgn(t.coach_per_game, 2)}/game below what his players should produce (${rk('spread')})`, `spread ${sgn(t.coach_per_game, 2)} (${rk('spread')})`);
+  put('rec', r.rec, `winning record, ${t.w}-${t.l} (${rk('rec')})`, `losing record, ${t.w}-${t.l} (${rk('rec')})`, `record ${t.w}-${t.l} (${rk('rec')})`);
+  put('close', r.close, `wins the close ones: ${sgn(W, 1)} wins over what his point margin predicts (${rk('close')})`,
+    `loses the close ones: ${sgn(W, 1)} wins against what his point margin predicts (${rk('close')})`, `close games ${sgn(W, 1)} wins vs margin (${rk('close')})`);
+  put('inj', r.inj, `coaching through injuries: missing more rotation talent than most (${rk('inj')})`,
+    `healthy roster: fewer injuries than most, so less leash (${rk('inj')})`, `injuries about average (${rk('inj')})`);
+  if (r.gap <= 0.5) S.push('rotation: minutes follow the grades');
+  else if (r.rot <= -0.5) B.push(`rotation: his five most-played trail his five best-graded by ${r.gap.toFixed(1)}${r.over.length ? ` (more minutes than their grade: ${r.over.map(p => p.name).join(', ')})` : ''}`);
+  else O.push(`rotation: small gap (${r.gap.toFixed(1)})`);
+  return `${t.coach || t.team_name} · #${r.rank} composite (${sgn(r.total, 2)})\nStrong: ${S.join('; ') || 'nothing stands out'}\nWeak: ${B.join('; ') || 'nothing stands out'}${O.length ? `\nAverage: ${O.join('; ')}` : ''}`;
 }
 function coachCompTable(Z) {
   const R = coachComposite(Z), f = v => `<td class="num ${zCls(v / 2)}">${sgn(v, 2)}</td>`;
   const who = L => L.map(p => `${p.name} (${p.mpg} min, ${p.grade})`).join(', ');
   return `<h3>Composite coach score (spread + record + injuries + rotation)</h3>
+    <p class="small"><b>Hover a coach</b> for what he is strong and weak in: each part (spread, record, close games, injuries, rotation) ranked among the ${R.length} coaches; strong = top ${CC_STRONG} and ${CC_MIN}+ pts/game, weak = bottom ${R.length - CC_WEAK + 1} and −${CC_MIN} or worse, rotation strong when minutes follow the grades (gap 0.5 or less) and weak at −0.5 or worse.</p>
     <p class="small muted">Points per game, higher is better. <b>Spread</b> is the coach score per game from the table below. <b>Record</b> = ${CC_W.rec} × (win % − .500) ÷ 0.033, the margin a record like that usually takes. <b>Close games</b> = ${CC_W.close} × (wins − wins expected from his point margin, at .500 + 0.033 per point) per game, in points: a good record with a poor spread score means he wins the close ones. <b>Injuries</b> = ${CC_W.inj} × (injury score per game − league average): more leash for coaches missing rotation players. <b>Rotation</b> docks ${CC_W.rot} per point of season score that his five most-played players (40%+ of games) trail his five best-graded (10+ min/game), capped at −${CC_W.rot_cap}; hover it for who is over- and under-played. Click a column to sort.</p>
     <div class="table-wrap"><table class="coach-comp"><thead><tr><th>#</th><th>Team</th><th>Coach</th><th class="num">Record</th><th class="num" title="Coach score per game (over / under the spread)">Spread</th><th class="num" title="Average point margin">Margin</th><th class="num" title="Wins minus wins expected from his point margin">W vs margin</th><th class="num">Record adj</th><th class="num">Close games adj</th><th class="num">Injury adj</th><th class="num">Rotation adj</th><th class="num">Composite</th><th class="num" title="Rank by the spread coach score alone; + = moved up">Was</th></tr></thead><tbody>
     ${R.map(r => { const t = r.t, mv = t.coach_rank - r.rank; return `<tr class="link" data-href="#season/${t.team}"><td class="rank">${r.rank}</td>
-      <td class="name"><span class="team-tag">${t.team}</span><a href="#season/${t.team}">${esc(t.team_name)}</a></td><td>${esc(t.coach || '–')}</td>
+      <td class="name"><span class="team-tag">${t.team}</span><a href="#season/${t.team}">${esc(t.team_name)}</a></td><td class="has-tip" title="${tipEsc(coachTip(r, R.length)).replace(/\n/g, '&#10;')}">${esc(t.coach || '–')}</td>
       <td class="num">${t.w}-${t.l}</td>${f(t.coach_per_game)}<td class="num">${sgn(r.m, 1)}</td><td class="num">${sgn(t.w - r.pyW, 1)}</td>${f(r.rec)}${f(r.close)}${f(r.inj)}
       <td class="num ${zCls(r.rot / 2)} has-tip" data-v="${r.rot.toFixed(2)}" title="${tipEsc(`Top-5 grades trail by ${r.gap.toFixed(1)}\nPlayed more than his grade: ${who(r.over) || 'none'}\nBetter grade, fewer minutes: ${who(r.under) || 'none'}`).replace(/\n/g, '&#10;')}">${sgn(r.rot, 2)}</td>
       <td class="num strong ${zCls(r.total / 3)}">${sgn(r.total, 2)}</td><td class="num" data-v="${t.coach_rank}">#${t.coach_rank} <span class="small ${mv > 0 ? 'pos' : mv < 0 ? 'neg' : 'muted'}">${mv ? sgn(mv, 0) : '='}</span></td></tr>`; }).join('')}</tbody></table></div>`;
