@@ -759,7 +759,8 @@ async function renderInjuries() {
 const gradeCls = g => !g || g === 'N/A' ? 'N_A' : g[0] === 'A' ? 'VERY_GOOD' : g === 'B+' || g === 'B' ? 'GOOD' : g === 'B-' || g === 'C+' ? 'OK' : g[0] === 'C' ? 'BAD' : 'VERY_BAD';
 const gradePill = g => `<span class="pill ${gradeCls(g)}">${esc(g || 'N/A')}</span>`;
 const gameLabel = g => `${g.away} ${g.away_pts} @ ${g.home} ${g.home_pts}`;
-async function seasonData() { if (!S._season) { S._season = await getJSON('data/season/season.json'); CURVE = S._season.curve || null; } return S._season; }
+async function seasonData() { if (!S._season) { S._season = await getJSON('data/season/season.json'); CURVE = S._season.curve || null;
+  try { const T = await getJSON('data/styles/track.json'); if (T.season === S._season.season) S._season._track = T; } catch (e) { /* no tracking yet */ } } return S._season; }
 let CURVE = null;   // this season's letter curve: cut scores per letter for season grades and box scores
 // "B on the curve: +1.6 to +2.7, the top 22-34% of 1971 graded games this season"
 function curveTxt(gk, lvl, g) {
@@ -794,8 +795,25 @@ function pageRows(table, n) {   // show n body rows at a time, with ← → unde
   show();
 }
 // stat leaderboards (top 20 per category), from season.json stat_leaders
-const STAT_KIND = { per40: 'Per 40 minutes', pg: 'Per game', pct: 'Shooting', ratio: 'Ratios', role: 'Role and value' };
-const statFmt = (k, kind, v) => k === 'fval' ? sgn(v, 2) : kind === 'ratio' ? v.toFixed(2) : `${v.toFixed(1)}${kind === 'pct' || k === 'usg' ? '%' : ''}`;
+const STAT_KIND = { per40: 'Per 40 minutes', pg: 'Per game', pct: 'Shooting', ratio: 'Ratios', role: 'Role and value',
+  tdef: 'Tracking: defense', toff: 'Tracking: offense', tpos: 'Tracking: vs his position' };
+// nba.com tracking leaderboards (data/styles/track.json, this season): key, label, kind, value(t), higher is better, bottom 20 too, format, note
+const TRACK_CATS = [
+  ['rim_d', 'Rim protection', 'tdef', t => t.rim_n >= 3 ? t.rim_d : null, false, true, 'pts', "opponents' FG% within 10 ft minus what those shooters normally hit there (points; lower is better), 3+ contests a game"],
+  ['rim_n', 'Rim contests / game', 'tdef', t => t.rim_n, true, true, 'n1', 'shots within 10 ft he contested per game'],
+  ['shot_d', 'Shot defense', 'tdef', t => t.shot_n >= 6 ? t.shot_d : null, false, true, 'pts', "opponents' FG% on all shots he contested minus their normal FG% (lower is better), 6+ contests a game"],
+  ['fg3_d', '3-point defense', 'tdef', t => t.fg3_n >= 3 ? t.fg3_d : null, false, true, 'pts', "opponents' 3P% on threes he contested minus their normal 3P% (lower is better), 3+ contested threes a game; noisy early in a season"],
+  ['speed', 'Foot speed on D', 'tdef', t => t.speed, true, true, 'mph', 'average speed on defense, miles per hour'],
+  ['chg', 'Charges drawn', 'tdef', t => t.chg > 0 ? t.chg : null, true, false, 'n1', 'per 48 minutes (nba.com rounds to 0.1); top 20 only'],
+  ['dunks', 'Dunks', 'toff', t => t.dunks > 0 ? t.dunks : null, true, false, 'int', 'dunk attempts this season, from the shot charts; top 20 only'],
+  ['rim36', 'Rim pressure', 'toff', t => t.rim36, true, true, 'n1', 'shots in the restricted area per 36 minutes'],
+  ['uast', 'Self-creation', 'toff', t => t.usg >= 18 ? t.uast : null, true, true, 'pct', 'share of his made shots that were unassisted, usage 18%+'],
+  ['fb', 'Transition scoring', 'toff', t => t.fb, true, true, 'pct', 'share of his points on fast breaks'],
+  ['rimpro', 'Rim protector vs position', 'tpos', null, true, true, 'pctl', 'average of his percentiles within his position group (guards, wings or bigs) in rim protection and block % (2+ rim contests a game)'],
+  ['poa', 'Point-of-attack defender', 'tpos', null, true, true, 'pctl', 'guards only: average of his percentiles among guards in shot defense, contests per 36 minutes and foot speed (4+ contests a game)']];
+const TRACK_BY = Object.fromEntries(TRACK_CATS.map(c => [c[0], c]));
+const trackFmt = (f, v) => f === 'pts' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : f === 'mph' ? v.toFixed(2) : f === 'int' ? String(Math.round(v)) : f === 'pct' ? `${v.toFixed(1)}%` : f === 'pctl' ? String(Math.round(v)) : v.toFixed(1);
+const statFmt = (k, kind, v) => TRACK_BY[k] ? trackFmt(TRACK_BY[k][6], v) : k === 'fval' ? sgn(v, 2) : kind === 'ratio' ? v.toFixed(2) : `${v.toFixed(1)}${kind === 'pct' || k === 'usg' ? '%' : ''}`;
 // usage, fantasy value and season Grade / Off / Def ranks among the same qualified players (40%+ of team games, 15+ min/game)
 function ensureExtra(Z) {
   if (!Z || !Z.stat_meta || Z._extra) return Z && Z._extra;
@@ -814,12 +832,38 @@ function ensureExtra(Z) {
     if (r <= 20) (rk[p.pid] = rk[p.pid] || []).push({ cat: k, rank: r, val: v, of: n, bottom }); });
   add('usg', L.usg); add('fval', L.fval);
   ['grade', 'off', 'def'].forEach(k => { add(k, L[k]); add(k, L[k], true); });
+  const TT = Z._track && Z._track.players;
+  if (TT) {   // tracking leaderboards: top 20 into stat_leaders (team pages pick them up), bottom 20 kept aside; both into ranks
+    const grp = p => (PERJ && PERJ[p.pid] && PERJ[p.pid].grp) || p.grp;
+    const TQ = Q.filter(p => TT[p.pid]);
+    const pctIn = (list, f) => { const by = {}; list.forEach(p => { const v = f(TT[p.pid]); if (v != null) (by[grp(p)] = by[grp(p)] || []).push(v); });
+      return p => { const v = f(TT[p.pid]), L = by[grp(p)]; if (v == null || !L || L.length < 5) return null; return 100 * L.filter(x => x < v).length / (L.length - 1 || 1); }; };
+    const rimQ = TQ.filter(p => TT[p.pid].rim_n >= 2), poaQ = TQ.filter(p => grp(p) === 'guard' && TT[p.pid].shot_n >= 4);
+    const rp1 = pctIn(rimQ, t => t.rim_d == null ? null : -t.rim_d), rp2 = pctIn(rimQ, t => t.blk);
+    const pa1 = pctIn(poaQ, t => t.shot_d == null ? null : -t.shot_d), pa2 = pctIn(poaQ, t => t.shot36), pa3 = pctIn(poaQ, t => t.speed);
+    const avg = a => a.includes(null) ? null : a.reduce((x, y) => x + y, 0) / a.length;
+    const comp = { rimpro: p => rimQ.includes(p) ? avg([rp1(p), rp2(p)]) : null, poa: p => poaQ.includes(p) ? avg([pa1(p), pa2(p), pa3(p)]) : null };
+    Z._trackBot = {};
+    TRACK_CATS.forEach(([k, label, kind, f, hi, bot]) => {
+      const vals = TQ.map(p => [p, comp[k] ? comp[k](p) : f(TT[p.pid])]).filter(x => x[1] != null).sort((a, b) => hi ? b[1] - a[1] : a[1] - b[1]);
+      Z.stat_leaders[k] = vals.slice(0, 20).map(([p, v]) => row(p, v));
+      if (!M.cats.some(c => c.key === k)) M.cats.push({ key: k, label, kind });
+      add(k, vals);
+      if (bot) { Z._trackBot[k] = vals.slice(-20).reverse().map(([p, v]) => row(p, v)); add(k, vals, true); }
+    });
+  }
   return (Z._extra = { ranks: rk, n: Q.length });
 }
 const GRADE_LAB = { grade: 'Grade', off: 'Offense', def: 'Defense' };
 function statTable(Z, k) {
   const L = (Z.stat_leaders || {})[k] || [], c = (Z.stat_meta.cats || []).find(x => x.key === k) || {};
-  const pct = c.kind === 'pct';
+  const pct = c.kind === 'pct', T = TRACK_BY[k];
+  if (T) {   // tracking: the note, the top 20 and (most) the bottom 20
+    const tb = (rows, bad) => `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th><th class="num">${esc(c.label)}</th></tr></thead><tbody>
+      ${rows.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${bad ? `${ordinal(i + 1)} worst` : i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td><td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
+    const B = (Z._trackBot || {})[k];
+    return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}. nba.com tracking, refreshed nightly.</p><h4>Top 20</h4>${tb(L)}${B ? `<h4>Bottom 20</h4>${tb(B, true)}` : ''}`;
+  }
   return `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th>${pct ? '<th class="num">Attempts / game</th>' : ''}<th class="num">${esc(c.label || k)}</th></tr></thead><tbody>
     ${L.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td>${pct ? `<td class="num">${x.att}</td>` : ''}<td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -947,10 +991,11 @@ function usgRead(p) {   // his usage-mover verdict, if he is in the usage down /
 function statRanks(p) {
   const M = S._season && S._season.stat_meta; if (!M) return '';
   const X = ensureExtra(S._season) || { ranks: {} }, XR = X.ranks[p.pid] || [];
-  const R = [...(p.stat_ranks || []), ...XR.filter(r => r.cat === 'usg' || r.cat === 'fval')];
+  const R = [...(p.stat_ranks || []), ...XR.filter(r => (r.cat === 'usg' || r.cat === 'fval' || TRACK_BY[r.cat]) && !r.bottom)], TB = XR.filter(r => TRACK_BY[r.cat] && r.bottom);
   const G = XR.filter(r => GRADE_LAB[r.cat] && !r.bottom), B = XR.filter(r => GRADE_LAB[r.cat] && r.bottom);
   const gLine = (L, bad) => L.map(r => `<span class="stat-rank"><span class="pill ${bad ? 'VERY_BAD' : r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">${bad ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> <a href="#season/top:${({ grade: 'score', off: 'off', def: 'def' })[r.cat]}${bad && r.cat !== 'grade' ? '_bot' : ''}:${p.pid}" title="Open the leaderboard">${GRADE_LAB[r.cat]}</a> <span class="muted small">score ${sgn(r.val, 1)}, of ${r.of}</span></span>`).join(' · ');
-  const gradeTxt = (G.length ? `<p><b>Season grades, top 20:</b> ${gLine(G)}</p>` : '') + (B.length ? `<p class="bottom20"><b>Bottom 20:</b> ${gLine(B, true)}</p>` : '');
+  const gradeTxt = (G.length ? `<p><b>Season grades, top 20:</b> ${gLine(G)}</p>` : '') + (B.length ? `<p class="bottom20"><b>Bottom 20:</b> ${gLine(B, true)}</p>` : '')
+    + (TB.length ? `<p class="bottom20"><b>Tracking, bottom 20:</b> ${TB.sort((a, b) => a.rank - b.rank).map(r => `<span class="stat-rank"><span class="pill VERY_BAD">${ordinal(r.rank)} worst</span> <a href="#season/stat:${r.cat}:${p.pid}">${esc(TRACK_BY[r.cat][1])}</a> <span class="muted small">${statFmt(r.cat, '', r.val)}</span></span>`).join(' · ')}</p>` : '');
   const uv = usgRead(p);
   if (!R.length && !gradeTxt) {   // nothing to list: say whether he qualifies at all
     const tm = (S._season.teams || []).find(t => t.team === p.team), need = Math.max(1, Math.ceil(M.games * ((tm && tm.games) || 0)));
@@ -1195,10 +1240,10 @@ function teamRanks(Z, t) {   // every qualified player's top-20 ranks and positi
   const XR = (Z._extra && Z._extra.ranks) || {};
   const ps = t.players.filter(p => p.games >= need && p.mpg >= M.mpg).sort((a, b) => b.mpg - a.mpg);
   if (!ps.length) return '';
-  const rk = p => { const L = (top[p.pid] || []).filter(r => r.cat !== 'usg' && r.cat !== 'fval').concat((XR[p.pid] || []).filter(r => !r.bottom || GRADE_LAB[r.cat]));
-    const g = L.filter(r => GRADE_LAB[r.cat] && !r.bottom), b = L.filter(r => r.bottom), o = L.filter(r => !GRADE_LAB[r.cat]).sort((a, c) => a.rank - c.rank);
+  const rk = p => { const L = (top[p.pid] || []).filter(r => r.cat !== 'usg' && r.cat !== 'fval').concat((XR[p.pid] || []).filter(r => r.bottom && (GRADE_LAB[r.cat] || TRACK_BY[r.cat]) || (!r.bottom && GRADE_LAB[r.cat])));
+    const g = L.filter(r => GRADE_LAB[r.cat] && !r.bottom), b = L.filter(r => r.bottom), o = L.filter(r => !GRADE_LAB[r.cat] && !r.bottom).sort((a, c) => a.rank - c.rank);
     const one = r => GRADE_LAB[r.cat] ? `<a href="#season/top:${({ grade: 'score', off: 'off', def: 'def' })[r.cat]}${r.bottom && r.cat !== 'grade' ? '_bot' : ''}:${p.pid}"><span class="pill ${r.bottom ? 'VERY_BAD' : 'sv-good'}">${r.bottom ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> ${GRADE_LAB[r.cat]}</a>`
-      : `<a href="#season/stat:${r.cat}:${p.pid}"><span class="pill ${r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">#${r.rank}</span> ${esc((lab[r.cat] || { label: r.cat }).label)}</a>`;
+      : `<a href="#season/stat:${r.cat}:${p.pid}"><span class="pill ${r.bottom ? 'VERY_BAD' : r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">${r.bottom ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> ${esc((lab[r.cat] || { label: r.cat }).label)}</a>`;
     return [...g, ...o, ...b].map(one).join('<br>') || '<span class="muted">–</span>'; };
   const pf = (p, which) => { const F = posFlags(p.pid); if (!F) return '<span class="muted">–</span>'; const L = F[which];
     return L.length ? L.map(([k, l, c]) => `${posPill(k, c, which === 'good' ? 'sv-elite' : 'VERY_BAD')} ${l.replace(/ \(.*\)$/, '')}`).join('<br>') : '<span class="muted">none</span>'; };
@@ -2229,10 +2274,10 @@ function exTeamTable(Z, team) {
   Object.entries(Z.stat_leaders || {}).forEach(([k, L]) => L.forEach((x, i) => (top[x.pid] = top[x.pid] || []).push({ cat: k, rank: i + 1, val: x.val })));
   const ps = Z.teams.flatMap(t => t.players).filter(p => p.team !== team && PERJ[p.pid] && PERJ[p.pid].past && PERJ[p.pid].past[team])
     .sort((a, b) => (b.score ?? -99) - (a.score ?? -99));
-  const rk = p => { const L = (top[p.pid] || []).filter(r => r.cat !== 'usg' && r.cat !== 'fval').concat((XR[p.pid] || []).filter(r => !r.bottom || GRADE_LAB[r.cat]));
-    const g = L.filter(r => GRADE_LAB[r.cat] && !r.bottom), b = L.filter(r => r.bottom), o = L.filter(r => !GRADE_LAB[r.cat]).sort((a, c) => a.rank - c.rank);
+  const rk = p => { const L = (top[p.pid] || []).filter(r => r.cat !== 'usg' && r.cat !== 'fval').concat((XR[p.pid] || []).filter(r => r.bottom && (GRADE_LAB[r.cat] || TRACK_BY[r.cat]) || (!r.bottom && GRADE_LAB[r.cat])));
+    const g = L.filter(r => GRADE_LAB[r.cat] && !r.bottom), b = L.filter(r => r.bottom), o = L.filter(r => !GRADE_LAB[r.cat] && !r.bottom).sort((a, c) => a.rank - c.rank);
     const one = r => GRADE_LAB[r.cat] ? `<a href="#season/top:${({ grade: 'score', off: 'off', def: 'def' })[r.cat]}${r.bottom && r.cat !== 'grade' ? '_bot' : ''}:${p.pid}"><span class="pill ${r.bottom ? 'VERY_BAD' : 'sv-good'}">${r.bottom ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> ${GRADE_LAB[r.cat]}</a>`
-      : `<a href="#season/stat:${r.cat}:${p.pid}"><span class="pill ${r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">#${r.rank}</span> ${esc((lab[r.cat] || { label: r.cat }).label)}</a>`;
+      : `<a href="#season/stat:${r.cat}:${p.pid}"><span class="pill ${r.bottom ? 'VERY_BAD' : r.rank <= 5 ? 'sv-elite' : r.rank <= 10 ? 'sv-good' : 'sv-mid'}">${r.bottom ? `${ordinal(r.rank)} worst` : `#${r.rank}`}</span> ${esc((lab[r.cat] || { label: r.cat }).label)}</a>`;
     return [...g, ...o, ...b].map(one).join('<br>') || '<span class="muted">–</span>'; };
   const pf = (p, which) => { const F = posFlags(p.pid); if (!F) return '<span class="muted">not qualified</span>'; const L = F[which];
     return L.length ? L.map(([k, l, c]) => `${posPill(k, c, which === 'good' ? 'sv-elite' : 'VERY_BAD')} ${l.replace(/ \(.*\)$/, '')}`).join('<br>') : '<span class="muted">none</span>'; };
