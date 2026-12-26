@@ -1070,7 +1070,7 @@ function coachCompTable(Z) {
     <p class="small muted">Points per game, higher is better. <b>Spread</b> is the coach score per game from the table below. <b>Record</b> = ${CC_W.rec} × (win % − .500) ÷ 0.033, the margin a record like that usually takes. <b>Close games</b> = ${CC_W.close} × (wins − wins expected from his point margin, at .500 + 0.033 per point) per game, in points: a good record with a poor spread score means he wins the close ones. <b>Injuries</b> = ${CC_W.inj} × (injury score per game − league average): more leash for coaches missing rotation players. <b>Rotation</b> docks ${CC_W.rot} per point of season score that his five most-played players (40%+ of games) trail his five best-graded (10+ min/game), capped at −${CC_W.rot_cap}; hover it for who is over- and under-played. Click a column to sort.</p>
     <div class="table-wrap"><table class="coach-comp"><thead><tr><th>#</th><th>Team</th><th>Coach</th><th class="num">Record</th><th class="num" title="Coach score per game (over / under the spread)">Spread</th><th class="num" title="Average point margin">Margin</th><th class="num" title="Wins minus wins expected from his point margin">W vs margin</th><th class="num">Record adj</th><th class="num">Close games adj</th><th class="num">Injury adj</th><th class="num">Rotation adj</th><th class="num">Composite</th><th class="num" title="Rank by the spread coach score alone; + = moved up">Was</th></tr></thead><tbody>
     ${R.map(r => { const t = r.t, mv = t.coach_rank - r.rank; return `<tr class="link" data-href="#season/${t.team}"><td class="rank">${r.rank}</td>
-      <td class="name"><span class="team-tag">${t.team}</span><a href="#season/${t.team}">${esc(t.team_name)}</a></td><td class="has-tip" title="${tipEsc(coachTip(r, R.length)).replace(/\n/g, '&#10;')}">${esc(t.coach || '–')}</td>
+      <td class="name"><span class="team-tag">${t.team}</span><a href="#season/${t.team}">${esc(t.team_name)}</a></td><td class="has-tip cc-coach" data-tip="${tipEsc(coachTip(r, R.length))}">${esc(t.coach || '–')}</td>
       <td class="num">${t.w}-${t.l}</td>${f(t.coach_per_game)}<td class="num">${sgn(r.m, 1)}</td><td class="num">${sgn(t.w - r.pyW, 1)}</td>${f(r.rec)}${f(r.close)}${f(r.inj)}
       <td class="num ${zCls(r.rot / 2)} has-tip" data-v="${r.rot.toFixed(2)}" title="${tipEsc(`Top-5 grades trail by ${r.gap.toFixed(1)}\nPlayed more than his grade: ${who(r.over) || 'none'}\nBetter grade, fewer minutes: ${who(r.under) || 'none'}`).replace(/\n/g, '&#10;')}">${sgn(r.rot, 2)}</td>
       <td class="num strong ${zCls(r.total / 3)}">${sgn(r.total, 2)}</td><td class="num" data-v="${t.coach_rank}">#${t.coach_rank} <span class="small ${mv > 0 ? 'pos' : mv < 0 ? 'neg' : 'muted'}">${mv ? sgn(mv, 0) : '='}</span></td></tr>`; }).join('')}</tbody></table></div>`;
@@ -1169,7 +1169,7 @@ async function renderSeason(team) {
     pageRows(view.querySelector('#games-league table'), 20);
     pageRows(view.querySelector('table.movers-table'), 5);
     sortableTables(view, '.season-teams');
-    sortableTables(view, '.coach-comp');
+    sortableTables(view, '.coach-comp'); dataTips();
     freezeCols(view.querySelector('table.season-teams'), 4);
     view.querySelectorAll('#top-seg button').forEach(b => b.addEventListener('click', () => {
       view.querySelectorAll('#top-seg button').forEach(x => x.classList.toggle('on', x === b));
@@ -1997,6 +1997,23 @@ function freezeCols(t, n) {   // keep the first n columns (and the header row) i
   };
   set(); fit();
   addEventListener('resize', () => { set(); fit(); }, { passive: true });
+}
+// floating tooltip for [data-tip] (shows at once, follows the pointer; tap toggles it on touch screens)
+let TIP_EL = null;
+function dataTips() {
+  if (TIP_EL) return;
+  TIP_EL = document.createElement('div'); TIP_EL.className = 'float-tip'; document.body.appendChild(TIP_EL);
+  const show = (el, x, y) => { const L = el.dataset.tip.split('\n');
+    TIP_EL.innerHTML = L.map((l, i) => { const m = l.match(/^(Strong|Weak|Average): (.*)$/);
+      return i === 0 ? `<b>${esc(l)}</b>` : m ? `<div class="tip-${m[1].toLowerCase()}"><b>${m[1]}</b><ul>${m[2].split('; ').map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : `<div>${esc(l)}</div>`; }).join('');
+    TIP_EL.style.display = 'block'; place(x, y); };
+  const place = (x, y) => { const w = TIP_EL.offsetWidth, h = TIP_EL.offsetHeight;
+    TIP_EL.style.left = `${Math.max(8, Math.min(x + 14, innerWidth - w - 8))}px`; TIP_EL.style.top = `${y + 16 + h > innerHeight ? Math.max(8, y - h - 12) : y + 16}px`; };
+  const hide = () => { TIP_EL.style.display = 'none'; };
+  document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('[data-tip]'); el ? show(el, e.clientX, e.clientY) : hide(); });
+  document.addEventListener('mousemove', e => { if (TIP_EL.style.display === 'block') place(e.clientX, e.clientY); });
+  document.addEventListener('scroll', hide, true);
+  window.addEventListener('hashchange', hide);
 }
 function sortableTables(root, sel) {
   const key = td => {

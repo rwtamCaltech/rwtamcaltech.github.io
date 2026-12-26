@@ -352,3 +352,10 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 
 .grade-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; align-items: start; }
 .grade-pair > div + div { border-left: 1px solid var(--line); padding-left: 12px; }
+
+.float-tip { position: fixed; z-index: 1000; display: none; max-width: 440px; padding: 8px 11px; background: var(--surface); color: inherit; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); font-size: 13px; line-height: 1.4; pointer-events: none; }
+.float-tip ul { margin: 2px 0 6px; padding-left: 18px; }
+.float-tip .tip-strong > b { color: #1a7f37; }
+.float-tip .tip-weak > b { color: #c62828; }
+.float-tip .tip-average > b { color: #777; }
+.cc-coach { text-decoration: underline dotted; text-underline-offset: 3px; }
