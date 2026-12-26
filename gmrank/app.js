@@ -808,7 +808,7 @@ const TRACK_CATS = [
   ['shot_d', 'Shot defense', 'tdef', t => t.shot_n >= 6 ? t.shot_d : null, false, true, 'pts', "opponents' FG% on all shots he contested minus their normal FG% (lower is better), 6+ contests a game"],
   ['fg3_d', '3-point defense', 'tdef', t => t.fg3_n >= 3 ? t.fg3_d : null, false, true, 'pts', "opponents' 3P% on threes he contested minus their normal 3P% (lower is better), 3+ contested threes a game; noisy early in a season"],
   ['speed', 'Foot speed on D', 'tdef', t => t.speed, true, true, 'mph', 'average speed on defense, miles per hour'],
-  ['chg', 'Charges drawn', 'tdef', t => t.chg > 0 ? t.chg : null, true, false, 'n1', 'per 48 minutes (nba.com rounds to 0.1); top 20 only'],
+  ['chg', 'Charges drawn / 40 min', 'tdef', t => t.chg == null ? null : t.chg - (t.chg_min || 0) * 1e-7, true, true, 'n2', 'charges drawn per 40 minutes, from season totals (nba.com hustle stats); bottom 20 = fewest per 40, ties (none drawn) broken by most minutes played'],
   ['dunks', 'Dunks', 'toff', t => t.dunks > 0 ? t.dunks : null, true, false, 'int', 'dunk attempts this season, from the shot charts; top 20 only'],
   ['rim36', 'Rim pressure', 'toff', t => t.rim36, true, true, 'n1', 'shots in the restricted area per 36 minutes'],
   ['uast', 'Self-creation', 'toff', t => t.usg >= 18 ? t.uast : null, true, true, 'pct', 'share of his made shots that were unassisted, usage 18%+'],
@@ -817,7 +817,7 @@ const TRACK_CATS = [
   ['poa', 'Point-of-attack defender', 'tpos', null, true, true, 'pctl', 'guards only: average of his percentiles among guards in shot defense, contests per 36 minutes and foot speed (4+ contests a game)']];
 const CONS_DROP = 2;   // PER points below his baseline that keep a steady player off the steadiest list
 const TRACK_BY = Object.fromEntries(TRACK_CATS.map(c => [c[0], c]));
-const trackFmt = (f, v) => f === 'pts' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : f === 'mph' ? v.toFixed(2) : f === 'int' ? String(Math.round(v)) : f === 'pct' ? `${v.toFixed(1)}%` : f === 'pctl' ? String(Math.round(v)) : f === 'n2' ? v.toFixed(2) : v.toFixed(1);
+const trackFmt = (f, v) => f === 'pts' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : f === 'mph' ? v.toFixed(2) : f === 'int' ? String(Math.round(v)) : f === 'pct' ? `${v.toFixed(1)}%` : f === 'pctl' ? String(Math.round(v)) : f === 'n2' ? (Math.abs(v) < 0.005 ? 0 : v).toFixed(2) : v.toFixed(1);
 const statFmt = (k, kind, v) => TRACK_BY[k] ? trackFmt(TRACK_BY[k][6], v) : k === 'fval' ? sgn(v, 2) : kind === 'ratio' ? v.toFixed(2) : `${v.toFixed(1)}${kind === 'pct' || k === 'usg' ? '%' : ''}`;
 // usage, fantasy value and season Grade / Off / Def ranks among the same qualified players (40%+ of team games, 15+ min/game)
 function ensureExtra(Z) {
@@ -1211,6 +1211,7 @@ async function renderSeason(team) {
     ${wayOut(Z, t)}
     ${teamRanks(Z, t)}
     ${teamStyleNeeds(Z, t)}
+    ${NEEDS && NEEDS.fams.length ? alphaBlock(Z, t) : ''}
     ${teamFit(Z, t)}
     ${tradeInterest(Z, t)}
     <h3>Players by grade</h3>
@@ -1352,7 +1353,7 @@ function teamNeeds(Z) {   // every team: per family, % of this season's tracked 
   return (Z._needs = out);
 }
 const grpOf = pid => (PERJ && PERJ[pid] && PERJ[pid].grp) || (s => !s ? null : /C/.test(s) ? 'big' : s === 'G' ? 'guard' : 'wing')(STY_BY && STY_BY[pid] && STY_BY[pid].pos);
-function inHouse(Z, t, D) {   // roster players playing little (or not at all) who have shown the missing skills, and whose minutes they could take
+function inHouse(Z, t, D, keep) {   // keep: pids whose minutes aren't on the table (the alphas)   // roster players playing little (or not at all) who have shown the missing skills, and whose minutes they could take
   if (!D.length) return [];
   const mine = new Set(t.players.map(p => p.pid)), now = {};   // now: the team each player has played for this season (trades included)
   Z.teams.forEach(o => o.players.forEach(p => { now[p.pid] = o.team; }));
@@ -1369,12 +1370,52 @@ function inHouse(Z, t, D) {   // roster players playing little (or not at all) w
     const g = grpOf(p.pid), is = shows.map(([x]) => x.i);   // who gives the minutes back: same position group, weakest in these families
     const ok = q => !q.grade || q.grade === 'N/A' || (!gAtLeast(q.grade, 'B+') &&   // never bench a player grading B+ or better,
       (p.games < 0.25 * t.games || !p.grade || p.grade === 'N/A' || !gAtLeast(q.grade, p.grade) || q.grade === p.grade));   // nor one grading above a healthy candidate
-    const from = rot.filter(q => q.pid !== p.pid && grpOf(q.pid) === g && ok(q)).map(q => { const st = NEEDS.players[q.pid] && NEEDS.players[q.pid].s;
+    const from = rot.filter(q => q.pid !== p.pid && !(keep && keep.has(q.pid)) && grpOf(q.pid) === g && ok(q)).map(q => { const st = NEEDS.players[q.pid] && NEEDS.players[q.pid].s;
       const v = st ? is.reduce((a, i) => a + (st[0][i] ?? 0), 0) / is.length : null, has = st ? is.filter(i => st[1].includes(i)).length : 0;
       return { q, v, has }; }).filter(x => x.v != null && x.has === 0 && x.v < 40).sort((a, b) => a.v - b.v)[0] || null;
     const inj = SALBY && SALBY[p.pid] && SALBY[p.pid].avail && SALBY[p.pid].avail.current;
     return { p, shows, from, inj, n: shows.length };
   }).filter(Boolean).sort((a, b) => b.n - a.n || minOf(a.p) - minOf(b.p)).slice(0, 6);
+}
+// alpha cover: slow-footed perimeter alphas (top-2 usage, 25+ min) and how many fast perimeter defenders play beside them
+const ALPHA = { slow: 30, fast: 70, flag: 8, poaW: 0.5 };   // (alphas: the top-usage player at 25+ min/g, plus the next if his usage is star level)   // score cut-offs (0-100 vs position), teams flagged, weight of a bottom-20 POA non-alpha
+function alphaCover(Z) {
+  if (Z._alpha) return Z._alpha;
+  const F = NEEDS ? NEEDS.fams : [], FE = F.findIndex(f => f.k === 'feet'), PE = F.findIndex(f => f.k === 'perim');
+  if (FE < 0 || PE < 0) return (Z._alpha = {});
+  ensureExtra(Z);
+  const poaTop = new Set(((Z.stat_leaders || {}).poa || []).map(x => x.pid)), poaBot = new Set(((Z._trackBot || {}).poa || []).map(x => x.pid));
+  const out = {};
+  Z.teams.filter(t => t.games).forEach(t => {
+    const sc = p => NEEDS.players[p.pid] && NEEDS.players[p.pid].s, perim = p => grpOf(p.pid) !== 'big';
+    const R = t.players.filter(p => p.games >= 0.4 * t.games && p.mpg >= 15 && sc(p));
+    const A = R.filter(p => p.mpg >= 25).sort((a, b) => (b.usg || 0) - (a.usg || 0)).slice(0, 2).filter((p, i) => i === 0 || (p.usg || 0) >= STAR.usg);   // a second alpha needs star usage
+    const slow = A.filter(p => perim(p) && (sc(p)[0][FE] <= ALPHA.slow || sc(p)[0][PE] <= ALPHA.slow || poaBot.has(p.pid)));
+    const leaky = R.filter(p => !A.includes(p) && perim(p) && poaBot.has(p.pid));   // other bottom-20 point-of-attack defenders
+    const fast = R.filter(p => !A.includes(p) && perim(p) && (sc(p)[0][FE] >= ALPHA.fast || sc(p)[0][PE] >= ALPHA.fast || poaTop.has(p.pid))).sort((a, b) => b.mpg - a.mpg);
+    const tot = R.reduce((a, p) => a + p.mpg, 0), cover = tot ? 100 * fast.reduce((a, p) => a + p.mpg, 0) / tot : 0;
+    const sev = (slow.length + ALPHA.poaW * leaky.length) * (1 - cover / 100);
+    out[t.team] = { A, slow, leaky, fast, cover, sev, FE, PE, poaTop, poaBot, sc };
+  });
+  const L = Object.values(out).sort((a, b) => b.sev - a.sev);
+  L.forEach((x, i) => { x.rank = i + 1; x.of = L.length; x.flag = x.sev > 0 && x.slow.length > 0 && i < ALPHA.flag; });
+  return (Z._alpha = out);
+}
+function alphaBlock(Z, t) {
+  const X = alphaCover(Z)[t.team]; if (!X || !X.A.length) return '';
+  const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
+  const why = p => { const s = X.sc(p)[0], w = [];
+    if (s[X.FE] <= ALPHA.slow) w.push(`foot speed ${s[X.FE]}`); if (s[X.PE] <= ALPHA.slow) w.push(`point-of-attack D ${s[X.PE]}`);
+    if (X.poaBot.has(p.pid)) w.push('bottom-20 point-of-attack defender'); return w.join(', '); };
+  const head = X.flag ? `<span class="pill VERY_BAD">Alpha speed gap · ${ordinal(X.rank)} of ${X.of}</span>` : X.slow.length ? `<span class="pill sv-mid">Covered · ${ordinal(X.rank)} of ${X.of}</span>` : `<span class="pill sv-good">No slow-footed alpha</span>`;
+  const H = X.flag ? inHouse(Z, t, teamNeeds(Z)[t.team].fams.filter(x => x.i === X.FE || x.i === X.PE), new Set(X.A.map(p => p.pid))).filter(h => grpOf(h.p.pid) !== 'big') : [];
+  return `<h4>Alpha cover <span class="muted small">· can the rest of the rotation offset slow-footed stars on the perimeter?</span></h4>
+    <p>${head} Alpha${X.A.length > 1 ? 's' : ''} (top usage at 25+ min/g; a second one needs ${STAR.usg}%+): ${X.A.map(p => `${nm(p)} <span class="muted small">(usage ${p.usg != null ? p.usg.toFixed(1) : '–'}%)</span>`).join(', ')}.
+    ${X.slow.length ? `Slow on the perimeter: ${X.slow.map(p => `${nm(p)} <span class="muted small">(${why(p)})</span>`).join(', ')}.` : 'Neither is a slow-footed perimeter player.'}
+    ${X.leaky.length ? `Also bottom-20 at the point of attack: ${X.leaky.map(p => `${nm(p)} <span class="muted small">(${p.mpg} min/g)</span>`).join(', ')}.` : ''}
+    Fast-footed / point-of-attack guards and wings beside them: ${X.fast.length ? X.fast.map(p => `${nm(p)} <span class="muted small">${p.mpg}</span>`).join(', ') : '<span class="muted">none</span>'} = <b>${Math.round(X.cover)}%</b> of rotation minutes.</p>
+    ${X.flag ? `<p class="small">${H.length ? `<b>In-house:</b> ${H.map(h => `${nm(h.p)} <span class="muted small">(${h.p.games ? `${h.p.games} games, ${h.p.mpg} min/g` : 'no games this season'}; ${h.shows.map(([x, w]) => `${esc(x.f.label.toLowerCase())}, ${w}`).join('; ')})</span>${h.from ? ` could take minutes from ${nm(h.from.q)}` : ''}`).join(' · ')}. ` : '<b>In-house:</b> nobody playing little has shown fast feet or point-of-attack D. '}</p>${(G => G.length ? `<p class="small"><b>Outside options for the gap</b> (guards and wings whose labels show foot speed or point-of-attack D, best match first): ${G.map(x => `${nm(x.p)} <span class="team-tag">${x.p.team}</span> ${gradePill(x.p.grade)} <span class="muted small">${Math.round(x.match)}%${costly(x) ? ', costly' : ''}</span>`).join(' · ')}. <b>Who could help</b> below puts foot speed and point-of-attack D first among the style needs and marks them <span class="pill sv-elite">fills the alpha gap</span>.</p>` : '')((fitCandidates(Z, t) || {}).G || [])}` : ''}
+    <p class="small muted">Slow = a this-season style score of ${ALPHA.slow} or below (vs his position) in foot speed or point-of-attack D, or bottom 20 on the <a href="#season/stat:poa">point-of-attack</a> leaderboard; bigs aren't judged here (rim protection covers them). Fast = ${ALPHA.fast}+ in either, or top 20 at the point of attack, guards and wings only. Severity = (slow alphas + ${ALPHA.poaW} × other bottom-20 POA rotation players) × (1 − cover); the worst ${ALPHA.flag} teams are flagged.</p>`;
 }
 function teamStyleNeeds(Z, t) {
   const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team]; if (!TN || !TN.tot) return '';
@@ -1415,7 +1456,9 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
     if (r.team === t.team || !r.contract || r.contract.tag !== 'Toxic contract' || !p || !p.grade || p.grade === 'N/A') return;
     if (!gAtLeast(p.grade, 'B-') && (p.grade_pct ?? 100) < 50) tag(r.pid, `Toxic contract, grading ${p.grade}`); });
   const W = bad.map(c => c[4]);
-  const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team], S = TN ? TN.deficits.slice(0, NEED_TOP) : [];
+  const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team], AX = TN && alphaCover(Z)[t.team];
+  const AF = AX && AX.flag ? TN.fams.filter(x => x.i === AX.FE || x.i === AX.PE) : [];   // alpha speed gap: foot speed and POA D go first
+  const S = TN ? AF.concat(TN.deficits.filter(x => !AF.includes(x))).slice(0, NEED_TOP) : [];
   const styleFit = (e, which) => { const st = e && e[which]; return { v: S.map(x => st ? st[0][x.i] ?? 0 : 0), fills: st ? S.filter(x => st[1].includes(x.i)).map(x => x.f.label) : [] }; };
   const ALL = Object.entries(src).map(([pid, tags]) => { const p = who[pid]; if (!p || !(W.length + S.length) || !PERJ[pid]) return null;
     const ps = W.map(k => [k, posPct(pid, k)]).filter(x => x[1] != null); if (W.length && ps.length < Math.ceil(W.length / 2)) return null;
@@ -1425,7 +1468,9 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
     const match = (ps.reduce((a, x) => a + x[1], 0) + sf.v.reduce((a, v) => a + v, 0)) / (W.length + S.length);
     const helps = ps.filter(x => x[1] >= 75).map(x => TEAM_CATS.find(c => c[4] === x[0])[1]);
     const sal = SALBY[pid] && SALBY[pid].contract;
-    return { p, tags: [...tags], match, helps, fills: sf.fills, grp: PERJ[pid].grp, sal }; }).filter(Boolean).sort((a, b) => b.match - a.match);
+    const st0 = NEEDS && NEEDS.players[pid] && NEEDS.players[pid].s;   // not slow himself: neither score at the slow cut-off, not bottom-20 at the point of attack
+    const gap = AF.length && PERJ[pid].grp !== 'big' && sf.fills.some(l => AF.some(x => x.f.label === l)) && st0 && st0[0][AX.FE] > ALPHA.slow && st0[0][AX.PE] > ALPHA.slow && !AX.poaBot.has(pid);
+    return { p, tags: [...tags], match, helps, fills: sf.fills, grp: PERJ[pid].grp, sal, gap }; }).filter(Boolean).sort((a, b) => b.match - a.match);
   const C = ALL.slice(0, 20);   // plus the 3 best-fitting struggling toxic contracts (50%+ match) if they missed the top 12
   ALL.slice(20).filter(x => x.tags.some(g => g.startsWith('Toxic')) && x.match >= 50).slice(0, 3).forEach(x => C.push(x));
   // minutes well down and nothing to show for it this season: match on his last two full seasons instead
@@ -1442,7 +1487,8 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
     const helps = ps.filter(x => x[2] >= 75).map(x => `${x[1].map(k => TEAM_CATS.find(c => c[4] === k)[1]).join(' / ')} <span class="muted">(${HIST_LAB[x[0]]} ${ordn(Math.round(x[2]))})</span>`);
     return { p: d.p, d, h, tags: ['Minutes well down', 'historical fit'], match, cur: cur[pid] ?? null, n: ps.length, helps, fills: sf.fills, grp: PERJ[pid].grp, sal: SALBY[pid] && SALBY[pid].contract, hist: true };
   }).filter(x => x && x.match >= 55).sort((a, b) => b.match - a.match).slice(0, 8);
-  return (Z._fit[t.team] = { T, good, bad, C, H, W, S });
+  const G = ALL.filter(x => x.gap).slice(0, 6);   // best-matching guards / wings who fill the alpha speed gap
+  return (Z._fit[t.team] = { T, good, bad, C, H, W, S, G });
 }
 function teamFit(Z, t) {
   const F = fitCandidates(Z, t); if (!F) return '';
@@ -1463,7 +1509,7 @@ function teamFit(Z, t) {
         <td class="num">${x.p.mpg}${x.hist ? ` <span class="muted small">(was ${Math.max(x.d.last ?? 0, x.d.m3 ?? 0).toFixed(1)})</span>` : ''}</td><td class="num">${x.sal ? money(x.sal.salary) : '–'}</td>
         <td class="num"><span class="pill ${pc(x.match)}">${Math.round(x.match)}%</span>${x.hist ? `<br><span class="pill sv-mid small">on history</span>${x.cur != null ? `<br><span class="muted small">now ${Math.round(x.cur)}%</span>` : ''}` : ''}</td>
         <td class="small">${x.helps.length ? (x.hist ? 'then: ' : '') + x.helps.join(', ') : '<span class="muted">–</span>'}</td>
-        <td class="small">${x.fills && x.fills.length ? (x.hist ? 'then: ' : '') + x.fills.map(esc).join(', ') : '<span class="muted">–</span>'}</td>
+        <td class="small">${x.gap ? '<span class="pill sv-elite">fills the alpha gap</span> ' : ''}${x.fills && x.fills.length ? (x.hist ? 'then: ' : '') + x.fills.map(esc).join(', ') : '<span class="muted">–</span>'}</td>
         <td class="small">${(st => st ? `${st.off && st.off.length ? `<b>O:</b> ${st.off.map(esc).join(', ')}` : ''}${st.def && st.def.length ? `<br><b>D:</b> ${st.def.map(esc).join(', ')}` : ''} <span class="muted">(${seasonLabel(st.last)})</span>` : '<span class="muted">–</span>')(STY_BY && STY_BY[x.p.pid])}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No attainable players measured yet.</td></tr>'}</tbody></table></div>` : ''}`;
 }
 // playing well and not squeezed out of the rotation: his team may not sell, or he may cost more
