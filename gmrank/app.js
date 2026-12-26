@@ -853,7 +853,8 @@ function ensureExtra(Z) {
       Z.stat_leaders[k] = vals.slice(0, 20).map(([p, v]) => row(p, v));
       if (!M.cats.some(c => c.key === k)) M.cats.push({ key: k, label, kind });
       add(k, vals);
-      if (bot) { Z._trackBot[k] = vals.slice(-20).reverse().map(([p, v]) => row(p, v)); add(k, vals, true); }
+      const bv = k === 'cons' ? vals.filter(([p]) => p.mpg >= 15) : vals;   // most up-and-down: 15+ min/game only
+      if (bot) { Z._trackBot[k] = bv.slice(-20).reverse().map(([p, v]) => row(p, v)); add(k, bv, true); }
     });
   }
   return (Z._extra = { ranks: rk, n: Q.length });
@@ -866,7 +867,7 @@ function statTable(Z, k) {
     const tb = (rows, bad) => `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th><th class="num">${esc(c.label)}</th></tr></thead><tbody>
       ${rows.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${bad ? `${ordinal(i + 1)} worst` : i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td><td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
     const B = (Z._trackBot || {})[k];
-    return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}${k === 'cons' ? `; qualified players (${Math.round(100 * Z.stat_meta.games)}%+ of team games, ${Z.stat_meta.mpg}+ min/game). Single-game PER is clipped to −10..50. Top 20 = steadiest, bottom 20 = most up-and-down. From the box scores` : '. nba.com tracking'}, refreshed nightly.</p><h4>Top 20</h4>${tb(L)}${B ? `<h4>Bottom 20</h4>${tb(B, true)}` : ''}`;
+    return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}${k === 'cons' ? `; qualified players (${Math.round(100 * Z.stat_meta.games)}%+ of team games, ${Z.stat_meta.mpg}+ min/game). Single-game PER is clipped to −10..50. Top 20 = steadiest, bottom 20 = most up-and-down among those playing 15+ min/game. From the box scores` : '. nba.com tracking'}, refreshed nightly.</p><h4>Top 20</h4>${tb(L)}${B ? `<h4>Bottom 20</h4>${tb(B, true)}` : ''}`;
   }
   return `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th>${pct ? '<th class="num">Attempts / game</th>' : ''}<th class="num">${esc(c.label || k)}</th></tr></thead><tbody>
     ${L.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td>${pct ? `<td class="num">${x.att}</td>` : ''}<td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
