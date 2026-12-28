@@ -2582,6 +2582,48 @@ async function drawUsCollege(el, N) {
 }
 
 /* ---------- router ---------- */
+// Ratings tab: every player this season, his five-man offense / defense role (1-5, Player styles) and season grades, sortable
+const ROLE_W = { 1: 'elite', 1.5: 'elite to very good', 2: 'good', 2.5: 'good to OK', 3: 'OK', 3.5: 'OK to below average', 4: 'bad', 4.5: 'bad, close to unplayable', 5: 'has to be hidden' };
+const roleCls = n => n == null ? '' : n <= 1.5 ? 'sv-elite' : n <= 2.5 ? 'sv-good' : n <= 3 ? 'sv-mid' : n <= 4 ? 'BAD' : 'VERY_BAD';
+async function renderRatings() {
+  const view = $('#view');
+  const Z = await seasonData(); await perData(); await BIRTHS_P;
+  if (!STY_BY) { try { STY_BY = Object.fromEntries((await styIndex()).players.filter(x => x.pid).map(x => [x.pid, x])); } catch (e) { STY_BY = {}; } }
+  const M = Z.stat_meta || { games: 0.4, mpg: 12 }, tg = Object.fromEntries(Z.teams.map(t => [t.team, t.games || 0]));
+  const all = Z.teams.flatMap(t => t.players).filter(p => p.games > 0);
+  const f = state.rat = Object.assign({ q: '', team: '', grp: '', qual: true }, state.rat || {});
+  const qual = p => p.games >= Math.max(1, Math.ceil(M.games * (tg[p.team] || 0))) && p.mpg >= M.mpg;
+  const role = (st, k) => { const n = st && st[k === 'o' ? 'ro' : 'rd'], nt = st && st.rn ? st.rn[k === 'o' ? 0 : 1] : [];
+    return n == null ? '<td class="num muted" data-v="">–</td>' : `<td class="num has-tip" data-v="${n}"${nt.length ? ` data-tip="${tipEsc(`${k === 'o' ? 'Offense' : 'Defense'} ${n.toFixed(1)} / 5: ${ROLE_W[n]}\n${nt.join('\n')}`)}"` : ''}><span class="pill ${roleCls(n)}">${n.toFixed(1)}</span> <span class="small muted">${ROLE_W[n]}</span>${nt.length ? ' <span class="small muted">*</span>' : ''}</td>`; };
+  const grade = (g, pct) => `<td data-v="${pct ?? ''}">${g && g !== 'N/A' ? `${gradePill(g)} <span class="small muted">${pct != null ? ordn(pct) : ''}</span>` : '<span class="muted">–</span>'}</td>`;
+  const draw = () => {
+    const q = f.q.toLowerCase();
+    const rows = all.filter(p => (!f.qual || qual(p)) && (!q || p.name.toLowerCase().includes(q)) && (!f.team || p.team === f.team) && (!f.grp || grpOf(p.pid) === f.grp))
+      .sort((a, b) => ((STY_BY[a.pid] || {}).rd ?? 9) - ((STY_BY[b.pid] || {}).rd ?? 9) || ((STY_BY[a.pid] || {}).ro ?? 9) - ((STY_BY[b.pid] || {}).ro ?? 9) || b.mpg - a.mpg);
+    $('#rat-n').textContent = `${rows.length} players`;
+    $('#rat-body').innerHTML = rows.map(p => { const st = STY_BY[p.pid];
+      return `<tr class="link" data-href="#splayer/${p.pid}"><td class="name-cell"><a href="#splayer/${p.pid}">${esc(p.name)}</a></td><td><span class="team-tag">${p.team}</span></td><td>${esc((st && st.pos) || '')}</td><td>${grpOf(p.pid) || ''}</td>
+        <td class="num">${p.games}</td><td class="num">${p.mpg}</td>${role(st, 'o')}${role(st, 'd')}${grade(p.off_grade, p.off_pct)}${grade(p.def_grade, p.def_pct)}${grade(p.grade, p.grade_pct)}
+        <td data-v="${st && st.og != null ? st.og : ''}">${st ? styGrade(st.og) : '–'}</td><td data-v="${st && st.dg != null ? st.dg : ''}">${st ? styGrade(st.dg) : '–'}</td></tr>`; }).join('') || '<tr><td colspan="13" class="muted">No players match.</td></tr>';
+    $('#rat-body').querySelectorAll('tr.link').forEach(tr => tr.addEventListener('click', e => { if (!e.target.closest('a')) location.hash = tr.dataset.href; }));
+  };
+  const teams = [...new Set(all.map(p => p.team))].sort();
+  view.innerHTML = `<h2>${seasonLabel(Z.season)} Ratings</h2>
+    <p class="lede">Every player this season, with his <b>five-man role</b> on each end from <a href="#styles">Player styles</a> (1 = leads a unit, 5 = has to be hidden; last season's and overall style grades, adjusted for his defensive tools and holes, slow tools and +/-; hover a rating marked * for why), his season <b>Offense / Defense / Grade</b> from the box scores (with league percentile), and his this-season <b>style</b> grades on each end. Click a column to sort (defense role, then offense role, by default); click a player for his page.</p>
+    <div class="toolbar"><input id="rat-q" type="search" placeholder="Search players" value="${esc(f.q)}">
+      <select id="rat-team"><option value="">All teams</option>${teams.map(t => `<option${t === f.team ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      <select id="rat-grp"><option value="">All positions</option>${['guard', 'wing', 'big'].map(g => `<option value="${g}"${g === f.grp ? ' selected' : ''}>${g}s</option>`).join('')}</select>
+      <label class="small"><input id="rat-qual" type="checkbox"${f.qual ? ' checked' : ''}> qualified only (${Math.round(100 * M.games)}%+ of team games, ${M.mpg}+ min/g)</label> <span id="rat-n" class="small muted"></span></div>
+    <div class="table-wrap"><table class="ratings-table"><thead><tr><th>Player</th><th>Team</th><th>Pos</th><th>Group</th><th class="num">Games</th><th class="num">Min / g</th>
+      <th class="num" title="Five-man offense role, 1-5 (lower is better)">Offense role</th><th class="num" title="Five-man defense role, 1-5 (lower is better)">Defense role</th>
+      <th title="Season offense grade (box score)">Off grade</th><th title="Season defense grade (box score)">Def grade</th><th title="Season grade (box score)">Grade</th><th title="This season's offense style grade">Style O</th><th title="This season's defense style grade">Style D</th></tr></thead><tbody id="rat-body"></tbody></table></div>`;
+  draw();
+  $('#rat-q').addEventListener('input', e => { f.q = e.target.value; draw(); });
+  $('#rat-team').addEventListener('change', e => { f.team = e.target.value; draw(); });
+  $('#rat-grp').addEventListener('change', e => { f.grp = e.target.value; draw(); });
+  $('#rat-qual').addEventListener('change', e => { f.qual = e.target.checked; draw(); });
+  sortableTables(view, '.ratings-table'); dataTips();
+}
 async function route() {
   const h = location.hash.replace(/^#/, '') || 'gms';
   const [page, arg] = h.split('/');
@@ -2597,6 +2639,7 @@ async function route() {
     else if (page === 'outlook' && arg) await renderOutlookTeam(arg);
     else if (page === 'outlook') await renderOutlook();
     else if (page === 'injuries') await renderInjuries();
+    else if (page === 'ratings') await renderRatings();
     else if (page === 'season') await renderSeason(arg);
     else if (page === 'game') await renderGame(arg);
     else if (page === 'splayer') await renderSeasonPlayer(arg);
