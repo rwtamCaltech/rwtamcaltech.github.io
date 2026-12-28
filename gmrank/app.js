@@ -2321,16 +2321,17 @@ function stySummary(p) {   // one sentence of strengths, one of weaknesses
 function styComplement(p) {
   const c = p.complement, f = p.team_fit;
   if (!c && !f) return '';
-  const ex = e => `<li><a href="#styles/${e.id}">${esc(e.name)}</a> <span class="muted small">(${seasonLabel(e.season)}${e.team ? ', ' + esc(e.team) : ''}; fit ${e.fit})</span>${e.shows.length ? ` <span class="small">${esc(styList(e.shows))}</span>` : ''}</li>`;
+  const ex = e => `<li><a href="#styles/${e.id}">${esc(e.name)}</a> <span class="muted small">(${seasonLabel(e.season)}${e.team ? ', ' + esc(e.team) : ''}; fit ${e.fit}${e.pace ? `; ${e.pace}` : ''})</span>${e.shows.length ? ` <span class="small">${esc(styList(e.shows))}</span>` : ''}</li>`;
   const fw = !f ? '' : f.score >= 70 ? ['GOOD', 'brings what they need'] : f.score <= 30 ? ['BAD', 'mostly duplicates what they have'] : ['OK', 'a mix'];
   return `<h4>Best complement</h4>
     ${c ? `<p><b>${esc(c.archetype.charAt(0).toUpperCase() + c.archetype.slice(1))}</b>${c.ball ? ', who does not need the ball' : ''}. <span class="small muted">His gaps over the last two seasons: ${esc(styList(c.needs))}.</span></p>
-    <div class="sty-comp"><div><div class="small muted">Best fits in ${seasonLabel(X_LATEST())}</div><ol>${c.now.map(ex).join('')}</ol></div>
+    ${c.slow && c.slow.length ? `<p class="small"><span class="pill BAD">Slow reputation</span> ${esc(styList(c.slow))}: only partners who weren't slow paced that season are listed.</p>` : c.fast ? '<p class="small"><span class="pill sv-good">Fast paced</span> He can work with fast or slower-paced partners.</p>' : ''}
+    <div class="sty-comp"><div><div class="small muted">Best fits in ${seasonLabel(X_LATEST())}</div><ol>${c.now.length ? c.now.map(ex).join('') : '<li class="muted">no qualifying partner yet</li>'}</ol></div>
       ${c.past.length ? `<div><div class="small muted">Earlier seasons</div><ol>${c.past.map(ex).join('')}</ol></div>` : ''}</div>
-    <p class="small muted">Fit = the partner's average 0–100 score (within his position) on these gaps in that season (40+ games, 20+ min); ball-dominant players get partners with lower usage.</p>` : ''}
+    <p class="small muted">Fit = the partner's average 0–100 score (within his position) on these gaps in that season (40+ games, or half the leader's games for the season in progress, and 20+ min); ball-dominant players get partners with lower usage. A player with a slow reputation (slow feet or hands, doesn't move, slow paced, in any of his label sets) only gets partners whose season wasn't slow paced; a fast-paced player works with either.</p>` : ''}
     ${f ? `<h4>Fit with the ${esc(f.team_name)} (${seasonLabel(X_CUR())})</h4>
       <p><span class="pill ${fw[0]}">${f.score}/100</span> ${fw[1]}. ${f.brings.length ? `He brings <b>${esc(styList(f.brings))}</b>, which the rest of the rotation lacks. ` : 'He adds little the rotation lacks. '}${f.duplicates.length ? `Already strong there: ${esc(styList(f.duplicates))}. ` : ''}<span class="muted">Rotation's biggest gaps: ${esc(styList(f.team_needs))}.</span></p>
-      ${f.best_mate ? `<p>Best complement on the roster: <a href="#styles/${f.best_mate.id}">${esc(f.best_mate.name)}</a>${f.best_mate.covers.length ? ` (covers his ${esc(styList(f.best_mate.covers))})` : ''}.</p>` : ''}
+      ${f.best_mate ? `<p>Best complement on the roster: <a href="#styles/${f.best_mate.id}">${esc(f.best_mate.name)}</a>${f.best_mate.covers.length ? ` (covers his ${esc(styList(f.best_mate.covers))})` : ''}${f.best_mate.pace ? ` <span class="muted small">${esc(f.best_mate.pace)}</span>` : ''}${f.best_mate.slow && f.best_mate.slow.length ? ' <span class="muted small">(slow-paced teammates left out)</span>' : ''}.</p>` : ''}
       <p class="small muted">Score = percentile among every team's top-10 projected rotation (Outlook minutes): how much his strengths line up with what his teammates (minutes-weighted, last two seasons) lack, minus overlap with what they already do well.</p>` : ''}`;
 }
 let X_META = null;
