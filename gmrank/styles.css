@@ -360,3 +360,5 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 .float-tip .tip-average > b { color: #777; }
 .cc-coach { text-decoration: underline dotted; text-underline-offset: 3px; }
 .team-d-note { margin-top: 6px; padding: 6px 8px; border-left: 3px solid #d08a2c; background: rgba(208,138,44,.08); border-radius: 4px; }
+.slump-star { color: #c0392b; font-weight: 700; }
+.slump-note { border-left-color: #c0392b; background: rgba(192,57,43,.07); }
