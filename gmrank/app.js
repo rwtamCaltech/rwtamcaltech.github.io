@@ -810,6 +810,7 @@ const TRACK_CATS = [
   ['speed', 'Foot speed on D', 'tdef', t => t.speed, true, true, 'mph', 'average speed on defense, miles per hour'],
   ['chg', 'Charges drawn / 40 min', 'tdef', t => t.chg == null ? null : t.chg - (t.chg_min || 0) * 1e-7, true, true, 'n2', 'charges drawn per 40 minutes, from season totals (nba.com hustle stats); bottom 20 = fewest per 40, ties (none drawn) broken by most minutes played'],
   ['dunks', 'Dunks', 'toff', t => t.dunks > 0 ? t.dunks : null, true, false, 'int', 'dunk attempts this season, from the shot charts; top 20 only'],
+  ['dunk40', 'Dunks / 40 min', 'toff', t => t.dunk40 > 0 ? t.dunk40 : null, true, false, 'n2', 'dunk attempts per 40 minutes this season, from the shot charts (players with 10+ games and 10+ min/game are charted); top 20 only'],
   ['rim36', 'Rim pressure', 'toff', t => t.rim36, true, true, 'n1', 'shots in the restricted area per 36 minutes'],
   ['uast', 'Self-creation', 'toff', t => t.usg >= 18 ? t.uast : null, true, true, 'pct', 'share of his made shots that were unassisted, usage 18%+'],
   ['fb', 'Transition scoring', 'toff', t => t.fb, true, true, 'pct', 'share of his points on fast breaks'],
