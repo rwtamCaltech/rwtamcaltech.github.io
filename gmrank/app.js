@@ -2229,6 +2229,13 @@ function styTrend(p, key, label, X) {   // one small multiple: 0-100 within posi
 }
 // his place in a five-man unit, 1 (leads it) to 5 (has to be hidden)
 const roleLine = (r, side) => !r ? '' : `<div class="role-line"><b title="1 = leads a five-man unit on this end, 5 = has to be hidden">${r.n.toFixed(1)}</b><span class="small"> / 5 in a lineup · ${esc(r.word)}${r.hide ? ` <span class="pill VERY_BAD">hide on ${side.toLowerCase()}</span>` : ''}</span>${r.notes.length ? `<div class="small muted">${esc(r.notes.join('; '))}</div>` : ''}</div>`;
+const TEAM_D_TIP = { team: 'Team defender, bad individual defender: his lineups defend at an elite rate, but his own tracking grades poorly',
+  holes: 'Elite +/- and a solid grade this season, but his defensive holes make him exploitable, so the role is docked',
+  career: 'Elite +/- and a solid grade this season; a weak career grade holds his defense role down' };
+const teamDNote = t => !t ? '' : `<div class="small team-d-note">† ${t.kind === 'team'
+  ? `<b>Team defender, bad individual defender.</b> His lineups allow ${t.drtg} points per 100 possessions with him on the floor (an elite defensive +/-), but his own tracking grades ${ordinal(t.grade)} percentile this season (shot defense, contests, steals, blocks, boards). The +/- mostly reflects his teammates, scheme and who replaces him, so the role stays at ${t.role.toFixed(1)}.`
+  : t.kind === 'holes' ? `<b>Elite defensive +/-, but exploitable.</b> His lineups allow ${t.drtg} per 100 with him on and his own defense grades ${ordinal(t.grade)} percentile this season, but his defensive labels (${esc(t.holes)}) are the kind opponents target, so the role is docked to ${t.role.toFixed(1)}.`
+  : `<b>Elite defensive +/- and a solid season.</b> His lineups allow ${t.drtg} per 100 with him on and his own defense grades ${ordinal(t.grade)} percentile this season, but his career grade (${t.overall != null ? ordinal(t.overall) : "–"} percentile) holds the role at ${t.role.toFixed(1)}; it should improve if this holds.`}</div>`;
 let PERJ = null;   // this season's PER / usage / box-score totals by player (data/season/per.json)
 async function perData() { if (!PERJ) { try { PERJ = (await getJSON('data/season/per.json')).players || {}; } catch (e) { PERJ = {}; } } return PERJ; }
 function boxAvg(pid) {   // his per-game box score this season, in an even grid
@@ -2283,7 +2290,7 @@ function styleBlock(p, X, heading = true, prof = null) {
     ${impactBlock(p.impact, p.pid)}
     ${p.types.season.length || p.types.career.length ? `<p class="small">${p.types.season.length ? `<b>Defender type (${sy}${p.blend ? ', blended' : ''}):</b> ${styTypeTags(p.types.season)} ` : ''}${p.types.career.length ? `<b>Career:</b> ${styTypeTags(p.types.career)}` : ''}</p>` : ''}
     ${p.grade ? `<div class="stat-tiles sty-grades">${[['o', 'Offense'], ['d', 'Defense']].map(([k, l]) => { const g = p.grade[k]; return `<div class="tile"><div class="k">${l}</div><div class="grade-pair"><div><div class="v">${styGrade(g.season)}</div><div class="small muted">${live ? `this season (${sy})` : `${lastWord.toLowerCase()} (${sy})`}${g.season != null ? `<br>${ordinal(g.season)} pct` : ''}</div></div>
-        <div><div class="v">${styGrade(g.overall, ', seasons weighted by games, recent ones more')}</div><div class="small muted">career${g.overall != null ? `<br>${ordinal(g.overall)} pct` : ''}</div></div></div>${roleLine(p.role && p.role[k], l)}</div>`; }).join('')}</div>
+        <div><div class="v">${styGrade(g.overall, ', seasons weighted by games, recent ones more')}</div><div class="small muted">career${g.overall != null ? `<br>${ordinal(g.overall)} pct` : ''}</div></div></div>${roleLine(p.role && p.role[k], l)}${k === 'd' ? teamDNote(p.team_d) : ''}</div>`; }).join('')}</div>
     <p class="small muted">Offense and defense grades compare him with every player that season (not just his position): offense weighs points per 48, true shooting, assists, ball security, usage and offensive rating; defense weighs shot defense (opponents' FG% vs normal), shots contested, at-rim defense, steals, blocks, defensive boards and defensive rating. Elite = top 5% of the league, very good 80th–95th percentile, good 60th–80th, OK 40th–60th, bad 20th–40th, very bad bottom 20%. Overall weights his seasons by games, each earlier season ×0.75.</p>` : ''}
     ${row('Offense', 0)}${row('Defense', 1)}${draftPcRow(prof)}
     ${stySummary(p)}
@@ -2596,8 +2603,16 @@ async function renderRatings() {
   const all = Z.teams.flatMap(t => t.players).filter(p => p.games > 0);
   const f = state.rat = Object.assign({ q: '', team: '', grp: '', qual: true }, state.rat || {});
   const qual = p => p.games >= Math.max(1, Math.ceil(M.games * (tg[p.team] || 0))) && p.mpg >= M.mpg;
-  const role = (st, k) => { const n = st && st[k === 'o' ? 'ro' : 'rd'], nt = st && st.rn ? st.rn[k === 'o' ? 0 : 1] : [];
-    return n == null ? '<td class="num muted" data-v="">–</td>' : `<td class="num has-tip" data-v="${n}"${nt.length ? ` data-tip="${tipEsc(`${k === 'o' ? 'Offense' : 'Defense'} ${n.toFixed(1)} / 5: ${ROLE_W[n]}\n${nt.join('\n')}`)}"` : ''}><span class="pill ${roleCls(n)}">${n.toFixed(1)}</span> <span class="small muted">${ROLE_W[n]}</span>${nt.length ? ' <span class="small muted">*</span>' : ''}</td>`; };
+  const gw = v => v == null ? '–' : `${STY_GRADES.find(x => v >= x[0])[1].replace(/^(?!OK)\w+/, w => w.toLowerCase())} (${ordn(v)} pct)`;
+  const role = (st, k) => { const i = k === 'o' ? 0 : 1, n = st && st[k === 'o' ? 'ro' : 'rd'], nt = st && st.rn ? st.rn[i] : [];
+    if (n == null) return '<td class="num muted" data-v="">–</td>';
+    const td = k === 'd' && st.td, rb = (st.rb || [])[i] || [], pm = (st.pm || [])[i], labs = st[k === 'o' ? 'off' : 'def'] || [];
+    const tip = [`${k === 'o' ? 'Offense' : 'Defense'} ${n.toFixed(1)} / 5: ${ROLE_W[n]}`,
+      `Style grade: this season ${gw(st[k === 'o' ? 'og' : 'dg'])}, career ${gw(rb[1])}${rb[0] != null ? ` → base ${rb[0].toFixed(1)}` : ''}`,
+      labs.length ? `This season: ${labs.join(', ')}` : '', k === 'd' && st.types && st.types.length ? `Defender type: ${st.types.map(t => STY_TYPES[t]).join(', ')}` : '',
+      pm ? `+/-: ${pm}${k === 'd' && st.drt != null ? ` (team allows ${st.drt} per 100 with him on)` : ''}` : '',
+      ...nt.map(x => `Adjusted: ${x}`), td ? `† ${TEAM_D_TIP[td]}` : ''].filter(Boolean).join('\n');
+    return `<td class="num has-tip" data-v="${n}" data-tip="${tipEsc(tip)}"><span class="pill ${roleCls(n)}">${n.toFixed(1)}</span> <span class="small muted">${ROLE_W[n]}</span>${nt.length ? ' <span class="small muted">*</span>' : ''}${td ? ' <span class="small muted">†</span>' : ''}</td>`; };
   const grade = (g, pct) => `<td data-v="${pct ?? ''}">${g && g !== 'N/A' ? `${gradePill(g)} <span class="small muted">${pct != null ? ordn(pct) : ''}</span>` : '<span class="muted">–</span>'}</td>`;
   const draw = () => {
     const q = f.q.toLowerCase();
@@ -2612,7 +2627,7 @@ async function renderRatings() {
   };
   const teams = [...new Set(all.map(p => p.team))].sort();
   view.innerHTML = `<h2>${seasonLabel(Z.season)} Ratings</h2>
-    <p class="lede">Every player this season, with his <b>five-man role</b> on each end from <a href="#styles">Player styles</a> (1 = leads a unit, 5 = has to be hidden; last season's and overall style grades, adjusted for his defensive tools and holes, slow tools and +/-; hover a rating marked * for why), his season <b>Offense / Defense / Grade</b> from the box scores (with league percentile), and his this-season <b>style</b> grades on each end. Click a column to sort (defense role, then offense role, by default); click a player for his page.</p>
+    <p class="lede">Every player this season, with his <b>five-man role</b> on each end from <a href="#styles">Player styles</a> (1 = leads a unit, 5 = has to be hidden; last season's and overall style grades, adjusted for his defensive tools and holes, slow tools and +/-; hover any rating for its grades, labels and +/-; * = adjusted for tools, holes or +/-; † = elite defensive +/- that his own defense doesn't back up), his season <b>Offense / Defense / Grade</b> from the box scores (with league percentile), and his this-season <b>style</b> grades on each end. Click a column to sort (defense role, then offense role, by default); click a player for his page.</p>
     <div class="toolbar"><input id="rat-q" type="search" placeholder="Search players" value="${esc(f.q)}">
       <select id="rat-team"><option value="">All teams</option>${teams.map(t => `<option${t === f.team ? ' selected' : ''}>${t}</option>`).join('')}</select>
       <select id="rat-grp"><option value="">All positions</option>${['guard', 'wing', 'big'].map(g => `<option value="${g}"${g === f.grp ? ' selected' : ''}>${g}s</option>`).join('')}</select>
