@@ -802,7 +802,7 @@ const STAT_KIND = { per40: 'Per 40 minutes', pg: 'Per game', pct: 'Shooting', ra
 const STAR = { usg: 25, per: 18, mpg: 28, n: 5 };   // star consistency pool and list length
 const TRACK_CATS = [
   ['cons', 'PER consistency', 'cons', null, false, true, 'n1', 'standard deviation of his game-by-game PER (lower = more consistent), players with a season PER of 10+'],
-  ['star_cons', 'Star consistency', 'cons', null, false, true, 'n2', `stars only (usage ${STAR.usg}%+, season PER ${STAR.per}+, ${STAR.mpg}+ min/game): standard deviation of his game-by-game PER divided by his season PER (lower = steadier for his level); top 5 and bottom 5`],
+  ['star_cons', 'Star consistency', 'cons', null, false, true, 'n2', `stars only (usage ${STAR.usg}%+, season PER ${STAR.per}+, ${STAR.mpg}+ min/game, 6+ games): how far each game's PER typically lands from his form (the average of up to 3 games either side; median absolute deviation, so one huge or awful night barely counts), divided by his season PER (lower = steadier for his level); top 5 and bottom 5. The old measure, standard deviation ÷ PER, is shown alongside`],
   ['rim_d', 'Rim protection', 'tdef', t => t.rim_n >= 3 ? t.rim_d : null, false, true, 'pts', "opponents' FG% within 10 ft minus what those shooters normally hit there (points; lower is better), 3+ contests a game"],
   ['rim_n', 'Rim contests / game', 'tdef', t => t.rim_n, true, true, 'n1', 'shots within 10 ft he contested per game'],
   ['shot_d', 'Shot defense', 'tdef', t => t.shot_n >= 6 ? t.shot_d : null, false, true, 'pts', "opponents' FG% on all shots he contested minus their normal FG% (lower is better), 6+ contests a game"],
@@ -850,7 +850,7 @@ function ensureExtra(Z) {
     const avg = a => a.includes(null) ? null : a.reduce((x, y) => x + y, 0) / a.length;
     const consDrop = p => { const b = p.prod_parts && p.prod_parts.base; return b != null && p.per != null && p.per - b <= -CONS_DROP ? +(p.per - b).toFixed(1) : null; };
     const consQ = new Set(Q.filter(p => p.per >= 10 && p.per_sd != null));
-    const comp = { cons: p => consQ.has(p) ? p.per_sd : null, star_cons: p => consQ.has(p) && p.usg >= STAR.usg && p.per >= STAR.per && p.mpg >= STAR.mpg ? p.per_sd / p.per : null, rimpro: p => rimQ.includes(p) ? avg([rp1(p), rp2(p)]) : null, poa: p => poaQ.includes(p) ? avg([pa1(p), pa2(p), pa3(p)]) : null };
+    const comp = { cons: p => consQ.has(p) ? p.per_sd : null, star_cons: p => consQ.has(p) && p.per_rsd != null && p.usg >= STAR.usg && p.per >= STAR.per && p.mpg >= STAR.mpg ? p.per_rsd / p.per : null, rimpro: p => rimQ.includes(p) ? avg([rp1(p), rp2(p)]) : null, poa: p => poaQ.includes(p) ? avg([pa1(p), pa2(p), pa3(p)]) : null };
     Z._trackBot = {};
     TRACK_CATS.forEach(([k, label, kind, f, hi, bot]) => {
       if (k !== 'cons' && k !== 'star_cons' && !TQ.length) return;   // no tracking file yet
@@ -864,6 +864,7 @@ function ensureExtra(Z) {
       add(k, tv, false, cap);
       const bv = k === 'cons' ? vals.filter(([p]) => p.mpg >= 15) : vals;   // most up-and-down: 15+ min/game only
       if (bot) { Z._trackBot[k] = bv.slice(-cap).reverse().map(([p, v]) => row(p, v)); add(k, bv, true, cap); }
+      if (k === 'star_cons') [Z.stat_leaders[k], Z._trackBot[k]].forEach(L => L.forEach(x => { const p = Q.find(q => q.pid === x.pid); x.alt = p && p.per_sd != null ? p.per_sd / p.per : null; }));
     });
   }
   return (Z._extra = { ranks: rk, n: Q.length });
@@ -873,8 +874,8 @@ function statTable(Z, k) {
   const L = (Z.stat_leaders || {})[k] || [], c = (Z.stat_meta.cats || []).find(x => x.key === k) || {};
   const pct = c.kind === 'pct', T = TRACK_BY[k];
   if (T) {   // tracking: the note, the top 20 and (most) the bottom 20
-    const tb = (rows, bad) => `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th><th class="num">${esc(c.label)}</th></tr></thead><tbody>
-      ${rows.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${bad ? `${ordinal(i + 1)} worst` : i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td><td class="num strong">${statFmt(k, c.kind, x.val)}</td></tr>`).join('')}</tbody></table></div>`;
+    const tb = (rows, bad) => `<div class="table-wrap"><table><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Games</th><th class="num">Min / game</th><th class="num">${esc(c.label)}</th>${k === 'star_cons' ? '<th class="num" title="The previous measure: standard deviation of game PER ÷ season PER">SD ÷ PER (old)</th>' : ''}</tr></thead><tbody>
+      ${rows.map((x, i) => `<tr class="link" data-href="#splayer/${x.pid}"><td class="rank">${bad ? `${ordinal(i + 1)} worst` : i + 1}</td><td><a href="#splayer/${x.pid}">${esc(x.name)}</a></td><td><span class="team-tag">${x.team}</span></td><td class="num">${x.g}</td><td class="num">${x.mpg}</td><td class="num strong">${statFmt(k, c.kind, x.val)}</td>${k === 'star_cons' ? `<td class="num muted">${x.alt != null ? x.alt.toFixed(2) : '–'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
     const B = (Z._trackBot || {})[k];
     return `<p class="small muted">${esc(c.label)}: ${esc(T[7])}${k === 'cons' ? `; qualified players (${Math.round(100 * Z.stat_meta.games)}%+ of team games, ${Z.stat_meta.mpg}+ min/game). Single-game PER is clipped to −10..50. Top 20 = steadiest, leaving out players steady at a lower level (PER ${CONS_DROP}+ below their baseline: last three seasons, minutes-weighted, shrunk toward 13); bottom 20 = most up-and-down among those playing 15+ min/game. From the box scores` : k === 'star_cons' ? `; ${Math.round(100 * Z.stat_meta.games)}%+ of team games. The steadiest list leaves out stars ${CONS_DROP}+ PER below their baseline (steady at a lower level). From the box scores` : '. nba.com tracking'}, refreshed nightly.</p><h4>Top ${L.length > 5 ? 20 : L.length}</h4>${tb(L)}${B ? `<h4>Bottom ${B.length > 5 ? 20 : B.length}</h4>${tb(B, true)}` : ''}`;
   }
