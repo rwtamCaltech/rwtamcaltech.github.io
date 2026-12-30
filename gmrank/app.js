@@ -2667,6 +2667,15 @@ function trackPct(pid) {   // {pct, w} or null: w grows with projected minutes (
 const TRACK_YOUNG = 23;   // 23 and under: still developing, so a weak track record doesn't drag a breakout season down (it can only help)
 const trackPrior = pid => { const t = trackPct(pid); if (!t) return TV.prior; const v = TV.prior + t.w * (t.pct - TV.prior), a = SALBY[pid] && SALBY[pid].age;
   return a != null && a <= TRACK_YOUNG ? Math.max(TV.prior, v) : v; };
+// an in-demand player costs more once a pick is owed: on 4+ best-complement lists at least two seconds, on 15+ at least a protected first
+// (only when the side getting him already gets the better end, a gap of 10+; a return of equal or better value still needs no pick: Brice Sensabaugh)
+const DEMAND_FLOOR = [[15, 30], [4, 20]];
+function pickFor(gap, got) {   // got: the players the side sending the pick receives
+  let g = Math.abs(gap); if (g < TRADE_PICKS[0][0]) return null;
+  const n = Math.max(0, ...got.map(z => demandOf((z.p || z).pid)));
+  const f = DEMAND_FLOOR.find(r => n >= r[0]); if (f) g = Math.max(g, f[1]);
+  return TRADE_PICKS.find(r => g < r[0])[1];
+}
 let SUITORS = {};   // pid -> how many teams have him on their who-could-help list (set by allFits)
 function tradeDemand(pid) {   // best-complement lists: up to +10 on a log scale (1 list +1.4, 5 +3.6, 28 +6.7, 75 +8.6); each extra suitor +2, up to +6
   const n = demandOf(pid), k = SUITORS[pid] || 0, a = Math.min(10, 2 * Math.log(1 + n)), b = Math.min(6, 2 * Math.max(0, k - 1));
@@ -2701,7 +2710,7 @@ function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets
     const cand = { A, B, x, y, fa, fb, gap, fit, n: fa.length + fb.length + A.length + B.length };
     if (!best || cand.n < best.n || (cand.n === best.n && (cand.fit > best.fit + 5 || (Math.abs(cand.fit - best.fit) <= 5 && Math.abs(cand.gap) < Math.abs(best.gap))))) best = cand; });
   if (!best) return null;
-  const pick = TRADE_PICKS.find(r => Math.abs(best.gap) < r[0])[1];
+  const pick = pickFor(best.gap, best.gap > 0 ? best.A : best.B);
   best.pick = pick ? { from: best.gap > 0 ? t.team : o.team, to: best.gap > 0 ? o.team : t.team, what: pick } : null;
   return best;
 }
@@ -2755,7 +2764,7 @@ function shopIdeas(Z, F, p, dump) {   // his best-fitting suitors (fit 45+) and 
     let best = null;
     T.forEach(K => { const gap = val - sideValue(K); if (!best || K.length < best.K.length || (K.length === best.K.length && Math.abs(gap) < Math.abs(best.gap))) best = { K, gap }; });
     if (!best) continue;
-    const pk = TRADE_PICKS.find(r => Math.abs(best.gap) < r[0])[1];   // gap > 0: the buyer gets more, so the buyer adds picks
+    const pk = pickFor(best.gap, best.gap > 0 ? [p] : best.K);   // gap > 0: the buyer gets more, so the buyer adds picks
     best.pick = pk ? { from: best.gap > 0 ? o.team : p.team, to: best.gap > 0 ? p.team : o.team, what: pk } : null;
     out.push(Object.assign(best, { o, match: x.match, y: best.K.reduce((u, z) => u + z.sal, 0) }));
   }
@@ -2844,7 +2853,7 @@ function threeTeams(Z, F) {   // A gets x from B, B gets y from C, C gets z from
     if (r.legs.some(l => (nT[l.team] || 0) >= RING.perTeam || usedP.has(l.gets.p.pid))) return;
     r.legs.forEach(l => { nT[l.team] = (nT[l.team] || 0) + 1; usedP.add(l.gets.p.pid); });
     const loser = r.legs.reduce((u, l) => l.net < u.net ? l : u);   // picks flow from the teams that gain clearly to the one that gives up the most
-    r.picks = r.legs.filter(l => l !== loser && l.net >= TRADE_PICKS[0][0]).map(l => ({ from: l.team, to: loser.team, what: TRADE_PICKS.find(q => l.net < q[0])[1], net: l.net }));
+    r.picks = r.legs.filter(l => l !== loser && l.net >= TRADE_PICKS[0][0]).map(l => ({ from: l.team, to: loser.team, what: pickFor(l.net, [l.gets]), net: l.net }));
     out.push(r); });
   return out;
 }
