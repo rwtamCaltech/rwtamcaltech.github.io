@@ -2657,14 +2657,22 @@ async function demandData() { if (!DEMAND) { try { DEMAND = await getJSON('data/
 const demandOf = pid => { const d = DEMAND && DEMAND.players.find(x => x.pid === pid); return d ? d.n : 0; };
 const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected)'],
   [60, 'a first-round pick'], [Infinity, 'a first-round pick and a second-round pick']];
-function tradeValue(p) {   // this season's grade percentile, plus a bit for a team-friendly contract (minus for an overpaid one)
-  const c = SALBY[p.pid] && SALBY[p.pid].contract;
-  return (p.grade_pct ?? 30) + (c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0);
+const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5 };
+function tradeValue(p) {   // what a team gives up or gets, on this season's form
+  // grade percentile shrunk toward an average player (40th) by minutes: ~140 min counts about a quarter, ~700 about two thirds
+  const m = (p.games || 0) * (p.mpg || 0), w = m / (m + TV.k);
+  const r = SALBY[p.pid], c = r && r.contract, st = STY_BY && STY_BY[p.pid], fl = (st && st.flags) || [];
+  let v = w * (p.grade_pct ?? TV.prior) + (1 - w) * TV.prior;
+  if (fl.includes('washed')) v -= TV.washed;   // flagged washed up / should be out of the league
+  if (fl.includes('out')) v -= TV.out;
+  const age = r && r.age; if (age != null) v += age <= TV.young ? TV.age : age >= TV.old ? -TV.age : 0;
+  return v + (c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0);   // plus a bit for a team-friendly contract, minus for an overpaid one
 }
 const sideValue = L => { const v = L.map(x => tradeValue(x.p)).sort((a, b) => b - a); return v.length ? v[0] + 0.25 * v.slice(1).reduce((u, w) => u + w, 0) : 0; };
-function fillers(Z, team, used) {   // salary ballast: rostered players out of the rotation (under 12 min/g or under 35% of games)
+const FILL = { mpg: 12, sal: 15e6 };
+function fillers(Z, team, used) {   // salary ballast: end-of-bench players (under 12 min/g) on $15M or less, never an injured starter
   const t = Z.teams.find(o => o.team === team); if (!t) return [];
-  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && (p.mpg < 12 || p.games < 0.35 * (t.games || 1)))
+  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal)
     .map(p => ({ p, sal: SALBY[p.pid].contract.salary })).sort((a, b) => a.sal - b.sal);
 }
 function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets `give` (t's players); the best plausible version or null
@@ -2690,7 +2698,7 @@ function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets
     if (!best || cand.n < best.n || (cand.n === best.n && (cand.fit > best.fit + 5 || (Math.abs(cand.fit - best.fit) <= 5 && Math.abs(cand.gap) < Math.abs(best.gap))))) best = cand; });
   if (!best) return null;
   const pick = TRADE_PICKS.find(r => Math.abs(best.gap) < r[0])[1];
-  best.pick = pick ? { from: best.gap > 0 ? t.team : o.team, what: pick } : null;
+  best.pick = pick ? { from: best.gap > 0 ? t.team : o.team, to: best.gap > 0 ? o.team : t.team, what: pick } : null;
   return best;
 }
 function tradesFor(Z, t, F) {
@@ -2711,6 +2719,7 @@ async function renderTrades(sel) {
   const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
   const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
   const dm = pid => { const n = demandOf(pid); return n ? ` <span class="pill sv-good small" title="Listed among the best complements (best fits now) of ${n} player${n === 1 ? '' : 's'} this season">in ${n} best-complement list${n === 1 ? '' : 's'}</span>` : ''; };
+  const pickIn = (d, team) => d.pick && d.pick.to === team ? ` + <span class="pill sv-good">${esc(d.pick.what)} from ${d.pick.from}</span>` : '';
   const filler = L => L.length ? ` + ${L.map(z => `${nm(z.p)} <span class="muted">${money(z.sal)}, filler</span>`).join(' + ')}` : '';
   const teams = [...Z.teams].filter(o => o.games && (!sel || o.team === sel)).sort((a, b) => a.team_name.localeCompare(b.team_name));
   const block = t => { const { W, deals } = tradesFor(Z, t, F);
@@ -2718,11 +2727,11 @@ async function renderTrades(sel) {
       <h4>Trade options (${W.length}) <span class="muted small">· his players on other teams' "who could help" lists</span></h4>
       ${W.length ? `<ul class="small">${W.map(w => `<li>${nm(w.x.p)} ${gr(w.x.p)} ${salTxt(w.x)} <span class="muted">(${esc(w.x.tags.join(', '))})</span>${dm(w.x.p.pid)}: wanted by ${w.by.sort((a, b) => b.match - a.match).map(b => `<a href="#season/${b.team}"><span class="team-tag">${b.team}</span></a> ${Math.round(b.match)}%`).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted small">None on another team\'s list right now.</p>'}
       <h4>Plausible trades (${deals.length})</h4>
-      ${deals.length ? `<ul class="small trade-list">${deals.map(d => `<li><b><span class="team-tag">${t.team}</span> gets</b> ${d.A.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fa)}
-          <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${d.B.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fb)}
-          <br><span class="muted">Salaries ${money(d.x)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">${d.pick.from} adds ${esc(d.pick.what)}</span> <span class="muted">(value gap ${Math.abs(d.gap).toFixed(0)}: this season's grade and contract)</span>` : '<span class="muted">Even on value (gap under 10).</span>'}</li>`).join('')}</ul>` : '<p class="muted small">No plausible two-way trades right now.</p>'}</section>`; };
+      ${deals.length ? `<ul class="small trade-list">${deals.map(d => `<li><b><span class="team-tag">${t.team}</span> gets</b> ${d.A.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fa)}${pickIn(d, t.team)}
+          <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${d.B.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fb)}${pickIn(d, d.o.team)}
+          <br><span class="muted">Salaries ${money(d.x)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">Pick: <b>${d.pick.from}</b> sends ${esc(d.pick.what)} → <b>${d.pick.to}</b></span> <span class="muted">(${d.pick.from} gets the better end on value, gap ${Math.abs(d.gap).toFixed(0)}, so ${d.pick.from} gives up the pick and ${d.pick.to} receives it)</span>` : '<span class="muted">Even on value (gap under 10): no picks.</span>'}</li>`).join('')}</ul>` : '<p class="muted small">No plausible two-way trades right now.</p>'}</section>`; };
   view.innerHTML = `<h2>${seasonLabel(Z.season)} Trade Options</h2>
-    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two out-of-rotation players, under 12 min/g or 35% of games, added as filler when needed). When one side gets clearly more value (this season's grade percentile, plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side adds picks: a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
+    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward an average player's by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700), minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
     <div class="toolbar"><label class="small">Team <select id="trade-team"><option value="">All teams</option>${[...Z.teams].sort((a, b) => a.team_name.localeCompare(b.team_name)).map(o => `<option value="${o.team}"${o.team === sel ? ' selected' : ''}>${esc(o.team_name)}</option>`).join('')}</select></label></div>
     ${teams.map(block).join('')}`;
   $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
