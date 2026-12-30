@@ -2687,12 +2687,16 @@ function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets
   best.pick = pick ? { from: best.gap > 0 ? t.team : o.team, to: best.gap > 0 ? o.team : t.team, what: pick } : null;
   return best;
 }
+const CONTENDER = { pct: 0.62, games: 15, keep: 'B' };   // a real top team right now (about a 51-win pace or better)
+const isContender = (Z, team) => { const t = Z.teams.find(o => o.team === team); const g = t ? t.w + t.l : 0; return g >= CONTENDER.games && t.w / g >= CONTENDER.pct; };
+// a contender won't move a player grading B or better: he is off the block
+const offBlock = (Z, p) => isContender(Z, p.team) && p.grade && p.grade !== 'N/A' && gAtLeast(p.grade, CONTENDER.keep);
 function tradesFor(Z, t, F) {
   const wanted = {}, deals = [];
   Z.teams.filter(o => o.games && o.team !== t.team && F[o.team]).forEach(o => {
-    const theirs = [...F[o.team].C, ...F[o.team].H].filter(x => x.p.team === t.team && !x.hist);
+    const theirs = [...F[o.team].C, ...F[o.team].H].filter(x => x.p.team === t.team && !x.hist && !offBlock(Z, x.p));
     theirs.forEach(x => (wanted[x.p.pid] = wanted[x.p.pid] || { x, by: [] }).by.push({ team: o.team, match: x.match }));
-    const ours = F[t.team] ? [...F[t.team].C, ...F[t.team].H].filter(x => x.p.team === o.team && !x.hist) : [];
+    const ours = F[t.team] ? [...F[t.team].C, ...F[t.team].H].filter(x => x.p.team === o.team && !x.hist && !offBlock(Z, x.p)) : [];
     if (theirs.length && ours.length) { const d = planTrade(Z, t, o, ours, theirs); if (d) deals.push(Object.assign(d, { o })); } });
   return { W: Object.values(wanted).sort((a, b) => b.by.length - a.by.length || b.x.match - a.x.match), deals: deals.sort((a, b) => b.fit - a.fit) };
 }
@@ -2706,6 +2710,7 @@ function tradeBlock(Z, t, F, head = true) {   // one team's trade options and pl
   const filler = L => L.length ? ` + ${L.map(z => `${nm(z.p)} <span class="muted">${money(z.sal)}, filler</span>`).join(' + ')}` : '';
   const { W, deals } = tradesFor(Z, t, F);
     return `<section class="trade-team">${head ? `<h3><a href="#season/${t.team}"><span class="team-tag">${t.team}</span> ${esc(t.team_name)}</a></h3>` : ''}
+      ${isContender(Z, t.team) ? `<p class="small"><span class="pill sv-elite">Contender</span> <span class="muted">${t.w}-${t.l}: a top team right now, so players grading ${CONTENDER.keep} or better are kept off the block${(k => k.length ? ` (${k.map(p => esc(p.name)).join(', ')})` : '')(t.players.filter(p => offBlock(Z, Object.assign({ team: t.team }, p))))}.</span></p>` : ''}
       <h4>Trade options (${W.length}) <span class="muted small">· his players on other teams' "who could help" lists</span></h4>
       ${W.length ? `<ul class="small">${W.map(w => `<li>${nm(w.x.p)} ${gr(w.x.p)} ${salTxt(w.x)} <span class="muted">(${esc(w.x.tags.join(', '))})</span>${dm(w.x.p.pid)}: wanted by ${w.by.sort((a, b) => b.match - a.match).map(b => `<a href="#season/${b.team}"><span class="team-tag">${b.team}</span></a> ${Math.round(b.match)}%`).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted small">None on another team\'s list right now.</p>'}
       <h4>Plausible trades (${deals.length})</h4>
@@ -2724,7 +2729,7 @@ async function renderTrades(sel) {
   const F = allFits(Z);
   const teams = [...Z.teams].filter(o => o.games && (!sel || o.team === sel)).sort((a, b) => a.team_name.localeCompare(b.team_name));
   view.innerHTML = `<h2>${seasonLabel(Z.season)} Trade Options</h2>
-    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward an average player's by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700), minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, plus demand (up to +10 for how many best-complement lists he is in, on a log scale, and +2 for each team beyond the first that wants him, up to +6), and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
+    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward an average player's by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700), minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, plus demand (up to +10 for how many best-complement lists he is in, on a log scale, and +2 for each team beyond the first that wants him, up to +6), and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Contenders</b> (a .620 win percentage or better over 15+ games, a real top team right now) don't trade players grading B or better, so those are left off both lists. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
     <div class="toolbar"><label class="small">Team <select id="trade-team"><option value="">All teams</option>${[...Z.teams].sort((a, b) => a.team_name.localeCompare(b.team_name)).map(o => `<option value="${o.team}"${o.team === sel ? ' selected' : ''}>${esc(o.team_name)}</option>`).join('')}</select></label></div>
     ${teams.map(t => tradeBlock(Z, t, F)).join('')}`;
   $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
