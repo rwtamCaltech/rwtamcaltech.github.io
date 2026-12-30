@@ -2650,6 +2650,93 @@ async function renderRatings() {
   $('#rat-qual').addEventListener('change', e => { f.qual = e.target.checked; draw(); });
   sortableTables(view, '.ratings-table'); dataTips();
 }
+// ---- Trade Options tab: every team's players other teams want, and the plausible two-way trades (salary-legal, with filler
+// from players out of the rotation and picks to even out the value) ----
+let DEMAND = null;
+async function demandData() { if (!DEMAND) { try { DEMAND = await getJSON('data/styles/demand.json'); } catch (e) { DEMAND = { players: [] }; } } return DEMAND; }
+const demandOf = pid => { const d = DEMAND && DEMAND.players.find(x => x.pid === pid); return d ? d.n : 0; };
+const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected)'],
+  [60, 'a first-round pick'], [Infinity, 'a first-round pick and a second-round pick']];
+function tradeValue(p) {   // this season's grade percentile, plus a bit for a team-friendly contract (minus for an overpaid one)
+  const c = SALBY[p.pid] && SALBY[p.pid].contract;
+  return (p.grade_pct ?? 30) + (c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0);
+}
+const sideValue = L => { const v = L.map(x => tradeValue(x.p)).sort((a, b) => b - a); return v.length ? v[0] + 0.25 * v.slice(1).reduce((u, w) => u + w, 0) : 0; };
+function fillers(Z, team, used) {   // salary ballast: rostered players out of the rotation (under 12 min/g or under 35% of games)
+  const t = Z.teams.find(o => o.team === team); if (!t) return [];
+  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && (p.mpg < 12 || p.games < 0.35 * (t.games || 1)))
+    .map(p => ({ p, sal: SALBY[p.pid].contract.salary })).sort((a, b) => a.sal - b.sal);
+}
+function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets `give` (t's players); the best plausible version or null
+  const opts = [];
+  get.forEach(a => give.forEach(b => opts.push([[a], [b]])));
+  if (get.length > 1 || give.length > 1) { opts.push([get, give]); get.forEach(a => opts.push([[a], give])); give.forEach(b => opts.push([get, [b]])); }
+  let best = null;
+  opts.forEach(([A, B]) => {
+    const sa = A.map(salOf), sb = B.map(salOf); if (sa.includes(null) || sb.includes(null)) return;
+    let x = sa.reduce((u, v) => u + v, 0), y = sb.reduce((u, v) => u + v, 0), fa = [], fb = [];
+    if (!salOk(x, y)) {   // the side sending less salary adds out-of-rotation players until it matches (up to 2)
+      const oLow = x < y, used = new Set([...A, ...B].map(z => z.p.pid));   // x: what o sends (A), y: what t sends (B)
+      const pool = fillers(Z, oLow ? o.team : t.team, used), cur = Math.min(x, y), need = Math.max(x, y), tries = [];
+      pool.forEach(f => tries.push([f])); pool.forEach((f, i) => pool.slice(i + 1).forEach(g => tries.push([f, g])));
+      const hit = tries.find(L => salOk(cur + L.reduce((u, z) => u + z.sal, 0), need));
+      if (!hit) return;
+      const add = hit.reduce((u, z) => u + z.sal, 0);
+      if (oLow) { fa = hit; x += add; } else { fb = hit; y += add; }
+    }
+    const gap = sideValue(A) - sideValue(B);   // > 0: t gets more value, so t adds picks
+    const fit = Math.min(...A.map(z => z.match), ...B.map(z => z.match));
+    const cand = { A, B, x, y, fa, fb, gap, fit, n: fa.length + fb.length + A.length + B.length };
+    if (!best || cand.n < best.n || (cand.n === best.n && (cand.fit > best.fit + 5 || (Math.abs(cand.fit - best.fit) <= 5 && Math.abs(cand.gap) < Math.abs(best.gap))))) best = cand; });
+  if (!best) return null;
+  const pick = TRADE_PICKS.find(r => Math.abs(best.gap) < r[0])[1];
+  best.pick = pick ? { from: best.gap > 0 ? t.team : o.team, what: pick } : null;
+  return best;
+}
+function tradesFor(Z, t, F) {
+  const wanted = {}, deals = [];
+  Z.teams.filter(o => o.games && o.team !== t.team && F[o.team]).forEach(o => {
+    const theirs = [...F[o.team].C, ...F[o.team].H].filter(x => x.p.team === t.team && !x.hist);
+    theirs.forEach(x => (wanted[x.p.pid] = wanted[x.p.pid] || { x, by: [] }).by.push({ team: o.team, match: x.match }));
+    const ours = F[t.team] ? [...F[t.team].C, ...F[t.team].H].filter(x => x.p.team === o.team && !x.hist) : [];
+    if (theirs.length && ours.length) { const d = planTrade(Z, t, o, ours, theirs); if (d) deals.push(Object.assign(d, { o })); } });
+  return { W: Object.values(wanted).sort((a, b) => b.by.length - a.by.length || b.x.match - a.x.match), deals: deals.sort((a, b) => b.fit - a.fit) };
+}
+async function renderTrades(sel) {
+  const view = $('#view');
+  const Z = await seasonData(); await fantasyData(); await perData(); await BIRTHS_P;
+  if (!STY_BY) { try { STY_BY = Object.fromEntries((await styIndex()).players.filter(x => x.pid).map(x => [x.pid, x])); } catch (e) { STY_BY = {}; } }
+  await needsData(); await demandData();
+  const F = {}; Z.teams.filter(o => o.games).forEach(o => { F[o.team] = fitCandidates(Z, o); });
+  const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
+  const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
+  const dm = pid => { const n = demandOf(pid); return n ? ` <span class="pill sv-good small" title="Listed among the best complements (best fits now) of ${n} player${n === 1 ? '' : 's'} this season">in ${n} best-complement list${n === 1 ? '' : 's'}</span>` : ''; };
+  const filler = L => L.length ? ` + ${L.map(z => `${nm(z.p)} <span class="muted">${money(z.sal)}, filler</span>`).join(' + ')}` : '';
+  const teams = [...Z.teams].filter(o => o.games && (!sel || o.team === sel)).sort((a, b) => a.team_name.localeCompare(b.team_name));
+  const block = t => { const { W, deals } = tradesFor(Z, t, F);
+    return `<section class="trade-team"><h3><a href="#season/${t.team}"><span class="team-tag">${t.team}</span> ${esc(t.team_name)}</a></h3>
+      <h4>Trade options (${W.length}) <span class="muted small">· his players on other teams' "who could help" lists</span></h4>
+      ${W.length ? `<ul class="small">${W.map(w => `<li>${nm(w.x.p)} ${gr(w.x.p)} ${salTxt(w.x)} <span class="muted">(${esc(w.x.tags.join(', '))})</span>${dm(w.x.p.pid)}: wanted by ${w.by.sort((a, b) => b.match - a.match).map(b => `<a href="#season/${b.team}"><span class="team-tag">${b.team}</span></a> ${Math.round(b.match)}%`).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted small">None on another team\'s list right now.</p>'}
+      <h4>Plausible trades (${deals.length})</h4>
+      ${deals.length ? `<ul class="small trade-list">${deals.map(d => `<li><b><span class="team-tag">${t.team}</span> gets</b> ${d.A.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fa)}
+          <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${d.B.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fb)}
+          <br><span class="muted">Salaries ${money(d.x)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">${d.pick.from} adds ${esc(d.pick.what)}</span> <span class="muted">(value gap ${Math.abs(d.gap).toFixed(0)}: this season's grade and contract)</span>` : '<span class="muted">Even on value (gap under 10).</span>'}</li>`).join('')}</ul>` : '<p class="muted small">No plausible two-way trades right now.</p>'}</section>`; };
+  view.innerHTML = `<h2>${seasonLabel(Z.season)} Trade Options</h2>
+    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two out-of-rotation players, under 12 min/g or 35% of games, added as filler when needed). When one side gets clearly more value (this season's grade percentile, plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side adds picks: a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
+    <div class="toolbar"><label class="small">Team <select id="trade-team"><option value="">All teams</option>${[...Z.teams].sort((a, b) => a.team_name.localeCompare(b.team_name)).map(o => `<option value="${o.team}"${o.team === sel ? ' selected' : ''}>${esc(o.team_name)}</option>`).join('')}</select></label></div>
+    ${teams.map(block).join('')}`;
+  $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
+}
+async function renderDemand() {
+  const view = $('#view');
+  const D = await demandData(); await BIRTHS_P;
+  view.innerHTML = `<h2>${seasonLabel(D.season)} Most Wanted</h2>
+    <p class="lede">Every player listed among another player's <b>best complements</b> this season (the "best fits now" on each player page's <a href="#styles">Player styles</a> section: the five players whose style best covers his needs), most listed first, with five of the players who list him (highest fit first).</p>
+    <div class="table-wrap"><table class="demand-table"><thead><tr><th>#</th><th>Player</th><th>Team</th><th class="num">Listed by</th><th>For example</th></tr></thead><tbody>
+    ${D.players.map((x, i) => `<tr><td>${i + 1}</td><td>${x.pid ? `<a href="#splayer/${x.pid}">${esc(x.name)}</a>` : esc(x.name)}</td><td><span class="team-tag">${x.team || ''}</span></td><td class="num">${x.n}</td>
+      <td class="small">${x.by.map(b => `${b.pid ? `<a href="#splayer/${b.pid}">${esc(b.name)}</a>` : esc(b.name)} <span class="muted">(${b.team || ''}, ${Math.round(b.fit)}%)</span>`).join(' · ')}</td></tr>`).join('')}</tbody></table></div>`;
+  sortableTables(view, '.demand-table');
+}
 async function route() {
   const h = location.hash.replace(/^#/, '') || 'gms';
   const [page, arg] = h.split('/');
@@ -2666,6 +2753,8 @@ async function route() {
     else if (page === 'outlook') await renderOutlook();
     else if (page === 'injuries') await renderInjuries();
     else if (page === 'ratings') await renderRatings();
+    else if (page === 'trades') await renderTrades(arg);
+    else if (page === 'demand') await renderDemand();
     else if (page === 'season') await renderSeason(arg);
     else if (page === 'game') await renderGame(arg);
     else if (page === 'splayer') await renderSeasonPlayer(arg);
