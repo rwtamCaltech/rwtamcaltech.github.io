@@ -1623,12 +1623,16 @@ const ordinal = n => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({1: 'st', 2
 const ageNow = (draftAge, year) => draftAge == null ? null : draftAge + (Date.now() - new Date(year, 5, 25)) / (365.25 * 864e5);   // draft night ~ June 25
 let BIRTHS = {};
 let BODIES = {}, SAL = null, SALBY = {}, NATBY = {};
-const TOXIC_OK = 'B';   // a toxic-by-the-numbers contract on a player grading this well this season counts as just overpaid
+const TOXIC_OK = 'B', PLAYING_OK = 'B+', CONTRACT_OK = -30;   // a toxic-by-the-numbers contract on a player grading this well this season counts as just overpaid
 const BIRTHS_P = Promise.all([getJSON('data/births.json').then(b => { BIRTHS = b; }).catch(() => {}), getJSON('data/bodies.json').then(b => { BODIES = b; }).catch(() => {}),
   Promise.all([getJSON('data/salary.json'), getJSON('data/season/season.json').catch(() => null)]).then(([b, Z]) => { SAL = b; b.players.forEach(r => { SALBY[r.pid] = r; });
     // grading B or better this season: not a toxic contract (no team is trying to dump him, and nobody gets him as salary relief)
-    const gr = {}; (Z ? Z.teams : []).forEach(t => t.players.forEach(p => { if (p.grade && p.grade !== 'N/A') gr[p.pid] = p.grade; }));
-    b.players.forEach(r => { const c = r.contract; if (c && c.tag === 'Toxic contract' && gr[r.pid] && gAtLeast(gr[r.pid], TOXIC_OK)) { c.tag = 'Overpaid'; c.untoxic = gr[r.pid]; } }); }).catch(() => {}),
+    const gr = {}, gp = {}; (Z ? Z.teams : []).forEach(t => t.players.forEach(p => { if (p.grade && p.grade !== 'N/A') { gr[p.pid] = p.grade; gp[p.pid] = p.games; } }));
+    b.players.forEach(r => { const c = r.contract; if (c && c.tag === 'Toxic contract' && gr[r.pid] && gAtLeast(gr[r.pid], TOXIC_OK)) { c.tag = 'Overpaid'; c.untoxic = gr[r.pid]; c.raw_tag = 'Toxic contract'; }
+      // playing above a B (B+ or better): this season isn't bad value, and a contract under 30 cap points overpaid in total looks fair if it holds
+      if (c && gr[r.pid] && gp[r.pid] >= 10 && gAtLeast(gr[r.pid], PLAYING_OK)) {
+        if (c.label === 'Bad value' || c.label === 'Very bad value') { c.raw_label = c.label; c.label = 'Right-sized'; c.playing = gr[r.pid]; }
+        if (c.tag === 'Overpaid' && c.total_diff > CONTRACT_OK) { c.raw_tag = c.raw_tag || c.tag; c.tag = 'Fair deal'; c.playing = gr[r.pid]; } } }); }).catch(() => {}),
   getJSON('data/nations.json').then(b => { const k = {}; b.players.forEach(x => { k[x.country] = (k[x.country] || 0) + 1; NATBY[x.pid] = Object.assign({ of: k[x.country] }, x); });
     b.players.forEach(x => { NATBY[x.pid].n = k[x.country]; }); }).catch(() => {})]);
 const bornLine = pid => { const x = pid && NATBY[pid]; if (!x || !x.born) return '';
@@ -1653,8 +1657,8 @@ function salaryBlock(pid) {
   const verdict = c.diff >= 4 ? `worth about ${c.fair}% of the cap, ${c.diff} points more than he is paid` : c.diff <= -4 ? `worth about ${c.fair}% of the cap, ${-c.diff} points less than he is paid` : `paid about what he is worth (${c.fair}% of the cap)`;
   return `<h3>Salary</h3>
     <div class="stat-tiles"><div class="tile"><div class="k">${seasonLabel(SAL.season)} salary</div><div class="v">${money(c.salary)}</div><div class="small muted">${c.share}% of the ${money(SAL.cap)} cap</div></div>
-      <div class="tile"><div class="k">This season</div><div class="v">${salPill(c.label)}</div><div class="small muted">${verdict}</div></div>
-      <div class="tile"><div class="k">Whole contract</div><div class="v">${salPill(c.tag)}</div><div class="small muted">${c.total_diff >= 0 ? '+' : ''}${c.total_diff} cap points over the ${c.expected_years} season${c.expected_years === 1 ? '' : 's'} it likely runs · ${money(c.total_money)} on the books</div></div>
+      <div class="tile"><div class="k">This season</div><div class="v">${salPill(c.label)}</div><div class="small muted">${verdict}${c.raw_label ? `; ${esc(c.raw_label.toLowerCase())} on his projection, but he is playing to ${/^[AE]/.test(c.playing) ? 'an' : 'a'} ${esc(c.playing)} this season, so not bad value right now` : ''}</div></div>
+      <div class="tile"><div class="k">Whole contract</div><div class="v">${salPill(c.tag)}</div><div class="small muted">${c.total_diff >= 0 ? '+' : ''}${c.total_diff} cap points over the ${c.expected_years} season${c.expected_years === 1 ? '' : 's'} it likely runs · ${money(c.total_money)} on the books${c.raw_tag && c.tag === 'Fair deal' ? `; ${esc(c.raw_tag.toLowerCase())} on his projection, but at ${/^[AE]/.test(c.playing) ? 'an' : 'a'} ${esc(c.playing)} this season the deal looks fair if he keeps it up` : c.untoxic ? `; toxic by the numbers, but he is grading ${esc(c.untoxic)} this season` : ''}</div></div>
       ${c.free_agent ? `<div class="tile"><div class="k">After this season</div><div class="v">${c.expiring ? chipPill(c) : '<span class="pill OK">Free agent</span>'}</div><div class="small muted">${c.expiring ? `overpaid, but his ${money(c.salary)} comes off the books after ${seasonLabel(SAL.season)}: useful salary to match in a trade` : `prospective free agent after ${seasonLabel(SAL.season)}`}</div></div>` : ''}</div>
     <div class="table-wrap"><table><thead><tr><th>Season</th><th class="num">Salary</th><th class="num">% of cap</th><th class="num">Worth (% of cap)</th><th class="num">Value</th><th>Option</th><th class="num hide-sm">Projected impact</th></tr></thead><tbody>
       ${c.years.map(y => `<tr${y.counts ? '' : ' class="muted"'}><td>${seasonLabel(y.season)}</td><td class="num">${money(y.salary)}</td><td class="num">${y.share}%</td><td class="num">${y.fair}%</td>
