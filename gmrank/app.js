@@ -2668,10 +2668,10 @@ function tradeDemand(pid) {   // best-complement lists: up to +10 on a log scale
   return { n, k, bonus: a + b };
 }
 const sideValue = L => { const v = L.map(x => tradeValue(x.p)).sort((a, b) => b - a); return v.length ? v[0] + 0.25 * v.slice(1).reduce((u, w) => u + w, 0) : 0; };
-const FILL = { mpg: 12, sal: 15e6 };
+const FILL = { mpg: 12, sal: 15e6, track: 70 };   // never ballast: a proven player who is barely playing (hurt) — a 70th-percentile+ track record (Kon Knueppel)
 function fillers(Z, team, used) {   // salary ballast: end-of-bench players (under 12 min/g) on $15M or less, never an injured starter
   const t = Z.teams.find(o => o.team === team); if (!t) return [];
-  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal)
+  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal && trackPrior(p.pid) < FILL.track)
     .map(p => ({ p, sal: SALBY[p.pid].contract.salary })).sort((a, b) => a.sal - b.sal);
 }
 function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets `give` (t's players); the best plausible version or null
