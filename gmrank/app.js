@@ -2640,7 +2640,7 @@ async function demandData() { if (!DEMAND) { try { DEMAND = await getJSON('data/
 const demandOf = pid => { const d = DEMAND && DEMAND.players.find(x => x.pid === pid); return d ? d.n : 0; };
 const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected) or three second-round picks'],
   [60, 'a first-round pick'], [Infinity, 'a first-round pick and a second-round pick']];
-const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5, cheap: 3e6, repl: 30 };
+const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5, cheap: 3e6, repl: 30, rental: 5 };
 function tradeValue(p) {   // what a team gives up or gets, on this season's form
   // grade percentile shrunk toward an average player (40th) by minutes: ~140 min counts about a quarter, ~700 about two thirds
   const m = (p.games || 0) * (p.mpg || 0), w = m / (m + TV.k);
@@ -2651,10 +2651,12 @@ function tradeValue(p) {   // what a team gives up or gets, on this season's for
   const age = r && r.age; if (age != null) v += age <= TV.young ? TV.age : age >= TV.old ? -TV.age : 0;
   v += tradeDemand(p.pid).bonus;   // in demand: best-complement lists and how many teams want him
   v += c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0;   // plus a bit for a team-friendly contract, minus for an overpaid one
-  const sv = sellerVet(p); if (sv) v += sv === 'rental' ? -SELLER.adj : SELLER.adj;   // a losing team must move an expiring vet or lose him for nothing; one under contract it can keep, so buyers pay up
+  // a rental: a free agent after this season (his deal ends, or he is expected to opt out: Ryan Rollins) gives the buyer half a season, then nothing
+  if (c && c.free_agent) v -= TV.rental;
+  if (sellerVet(p) === 'control') v += SELLER.adj;   // a losing team doesn't have to sell a vet it controls for years, so buyers pay up
   // a cheap expiring deal (a minimum, a post-buyout signing) can just be waived: he is never worth less than a freely available player, so moving him isn't a salary dump anyone pays for
   // an expiring deal of any size costs the taker nothing past this season: never below a freely available player either (Kyle Kuzma)
-  return c && (c.years_left ?? 9) <= 1 ? Math.max(TV.repl, v) : v;
+  return c && c.free_agent ? Math.max(TV.repl, v) : v;
 }
 const TRACK = { min: 500, k: 600 };   // track record: the preseason projection (last two seasons' BPM, plus development), as a percentile of 500+ minute players
 let BPM_SORTED = null;
@@ -2686,7 +2688,7 @@ const FILL = { mpg: 12, sal: 15e6, track: 70 };   // never ballast: a proven pla
 function fillers(Z, team, used) {   // salary ballast: end-of-bench players (under 12 min/g) on $15M or less, never an injured starter
   const t = Z.teams.find(o => o.team === team); if (!t) return [];
   return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && !staleDeal(p) && !waivedOut(p) && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal && trackPrior(p.pid) < FILL.track)
-    .map(p => ({ p, sal: SALBY[p.pid].contract.salary })).sort((a, b) => a.sal - b.sal);
+    .map(p => ({ p, sal: SALBY[p.pid].contract.salary, min: (p.games || 0) * (p.mpg || 0) })).sort((a, b) => a.min - b.min || a.sal - b.sal);   // the least-used first (Bronny James before Adou Thiero)
 }
 function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets `give` (t's players); the best plausible version or null
   const opts = [];
@@ -2741,9 +2743,8 @@ const sellers = Z => (SELLERS = new Set(Z.teams.filter(t => t.w + t.l >= SELLER.
 function sellerVet(p) {   // 'rental' (expiring) / 'control' (2+ years left) / null
   if (!p || !SELLERS.has(p.team) || (p.games || 0) < SELLER.minG || !p.grade || p.grade === 'N/A') return null;
   const r = SALBY[p.pid], c = r && r.contract; if (!c || !r.age || r.age < SELLER.age) return null;
-  const left = c.years_left ?? 1;
-  if (gAtLeast(p.grade, SELLER.grade)) return left >= 2 ? 'control' : 'rental';
-  return left <= 1 && gAtLeast(p.grade, SELLER.rental) ? 'rental' : null;
+  if (gAtLeast(p.grade, SELLER.grade)) return c.free_agent ? 'rental' : 'control';
+  return c.free_agent && gAtLeast(p.grade, SELLER.rental) ? 'rental' : null;
 }
 // a toxic contract on a struggling player: his team would pay to move him
 const dumpable = p => { const c = SALBY[p.pid] && SALBY[p.pid].contract; return !!(c && !staleDeal(p) && c.tag === 'Toxic contract' && p.grade && p.grade !== 'N/A' && !gAtLeast(p.grade, 'B-') && (p.grade_pct ?? 100) < 50); };
