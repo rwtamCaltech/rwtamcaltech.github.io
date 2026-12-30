@@ -2799,19 +2799,39 @@ function ringList(R, me) {   // three-team rings; `me` (a team) is listed first
       <br>${r.picks.length ? r.picks.map(k => `<span class="pill sv-mid">Pick: <b>${k.from}</b> sends ${esc(k.what)} → <b>${k.to}</b></span>`).join(' ') : '<span class="muted">Even on value (no team gains 10+): no picks.</span>'}</li>`).join('')}</ul>`;
 }
 const fmtDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-function shopBlock(Z, t, F, deals, nm, gr, dm) {   // a losing team's veterans not already in a plausible trade, and toxic contracts the team would pay to move, with ideas
-  const listed = new Set(deals.flatMap(d => d.B.map(z => z.p.pid))), sv = SELLERS.has(t.team);
-  const L = t.players.filter(p => !unavailable(Z, p) && !staleDeal(p) && SALBY[p.pid] && SALBY[p.pid].contract)
-    .map(p => ({ p, kind: dumpable(p) ? 'dump' : sv && !listed.has(p.pid) ? sellerVet(p) : null })).filter(x => x.kind);
+const MKT_WHY = { rental: 'expiring vet on a losing team: a rental the team should move before he walks, so buyers pay less', control: 'vet under contract on a losing team: the team doesn\'t have to sell, so buyers pay up', dump: 'toxic contract and struggling: the team would pay to move him' };
+function market(Z, F) {   // every team's On-the-market players with their ideas, once per render: {team: [{p, kind, c, I}]}
+  if (Z._market && Z._marketF === F) return Z._market;
+  const M = {};
+  Z.teams.filter(t => t.games && F[t.team]).forEach(t => {
+    const listed = new Set(tradesFor(Z, t, F).deals.flatMap(d => d.B.map(z => z.p.pid))), sv = SELLERS.has(t.team);
+    M[t.team] = t.players.filter(p => !unavailable(Z, p) && !staleDeal(p) && SALBY[p.pid] && SALBY[p.pid].contract)
+      .map(p => ({ p, kind: dumpable(p) ? 'dump' : sv && !listed.has(p.pid) ? sellerVet(p) : null })).filter(x => x.kind)
+      .map(x => Object.assign(x, { c: SALBY[x.p.pid].contract, I: shopIdeas(Z, F, x.p, x.kind === 'dump') })); });
+  Z._marketF = F; return (Z._market = M);
+}
+function ideaHtml(d, x, seller, nm, gr, head) {   // one On-the-market idea: what each side gets, the picks on the receiving side, and who pays whom
+  const { p, c } = x;
+  return `<div class="shop-idea">${head}
+    <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${nm(p)} ${gr(p)} <span class="muted">${money(c.salary)}, ${c.years_left} year${c.years_left === 1 ? '' : 's'} left</span>${d.pick && d.pick.to === d.o.team ? pickPill(d.pick) : ''}
+    <br><b><a href="#season/${seller}"><span class="team-tag">${seller}</span></a> gets</b> ${d.K.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(z.sal)}</span>`).join(' + ')}${d.pick && d.pick.to === seller ? pickPill(d.pick) : ''}
+    <br><span class="muted">Salaries ${money(c.salary)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">Pick: <b>${d.pick.from}</b> sends ${esc(d.pick.what)} → <b>${d.pick.to}</b></span> <span class="muted">(${d.pick.to === seller ? `${d.o.team} pays for getting the better player` : `${seller} pays ${d.o.team} to take on the contract`})</span>` : '<span class="muted">Even on value: no picks.</span>'}</div>`;
+}
+function shopBlock(Z, t, F, nm, gr, dm) {   // a losing team's veterans not already in a plausible trade, and toxic contracts the team would pay to move, with ideas
+  const L = market(Z, F)[t.team] || [], sv = SELLERS.has(t.team);
   if (!L.length) return '';
-  const why = { rental: 'expiring vet on a losing team: a rental the team should move before he walks, so buyers pay less', control: 'vet under contract on a losing team: the team doesn\'t have to sell, so buyers pay up', dump: 'toxic contract and struggling: the team would pay to move him' };
   return `<h4>On the market (${L.length}) <span class="muted small">· ${sv ? `${t.w}-${t.l}: a seller; ` : ''}ideas with his best-fitting suitors (fit ${SHOP.minFit}%+, ${SHOP.dumpFit}%+ for a salary dump); a suitor keeps its three biggest-minute players and sends back only players it values below average (expiring deals first) as salary, with picks settling the value: a buyer pays picks for a good player, a team taking a salary dump is paid in picks</span></h4>
-    <ul class="small trade-list">${L.map(({ p, kind }) => { const c = SALBY[p.pid].contract, I = shopIdeas(Z, F, p, kind === 'dump');
-      return `<li>${nm(p)} ${gr(p)} <span class="muted">${money(c.salary)}, ${c.years_left} year${c.years_left === 1 ? '' : 's'} left, age ${SALBY[p.pid].age}</span> <span class="pill ${kind === 'dump' ? 'VERY_BAD' : 'sv-mid'} small">${kind === 'dump' ? 'Salary dump' : kind === 'rental' ? 'Rental' : 'Under contract'}</span>${dm(p.pid)} <span class="muted">${why[kind]}</span>
-        ${I.length ? I.map((d, n) => `<div class="shop-idea"><b>Idea ${n + 1}</b> <span class="muted">(${d.o.team}: ${Math.round(d.match)}% fit)</span>
-          <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${nm(p)} ${gr(p)} <span class="muted">${money(c.salary)}</span>${d.pick && d.pick.to === d.o.team ? pickPill(d.pick) : ''}
-          <br><b><span class="team-tag">${t.team}</span> gets</b> ${d.K.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(z.sal)}</span>`).join(' + ')}${d.pick && d.pick.to === t.team ? pickPill(d.pick) : ''}
-          <br><span class="muted">Salaries ${money(c.salary)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">Pick: <b>${d.pick.from}</b> sends ${esc(d.pick.what)} → <b>${d.pick.to}</b></span> <span class="muted">(${d.pick.to === t.team ? `${d.o.team} pays for getting the better player` : `${t.team} pays ${d.o.team} to take on the contract`})</span>` : '<span class="muted">Even on value: no picks.</span>'}</div>`).join('') : `<br><span class="muted">No suitor fits him at ${kind === 'dump' ? SHOP.dumpFit : SHOP.minFit}%+ with matching salary right now.</span>`}</li>`; }).join('')}</ul>`;
+    <ul class="small trade-list">${L.map(x => { const { p, kind, c, I } = x;
+      return `<li>${nm(p)} ${gr(p)} <span class="muted">${money(c.salary)}, ${c.years_left} year${c.years_left === 1 ? '' : 's'} left, age ${SALBY[p.pid].age}</span> <span class="pill ${kind === 'dump' ? 'VERY_BAD' : 'sv-mid'} small">${kind === 'dump' ? 'Salary dump' : kind === 'rental' ? 'Rental' : 'Under contract'}</span>${dm(p.pid)} <span class="muted">${MKT_WHY[kind]}</span>
+        ${I.length ? I.map((d, n) => ideaHtml(d, x, t.team, nm, gr, `<b>Idea ${n + 1}</b> <span class="muted">(${d.o.team}: ${Math.round(d.match)}% fit)</span>`)).join('') : `<br><span class="muted">No suitor fits him at ${kind === 'dump' ? SHOP.dumpFit : SHOP.minFit}%+ with matching salary right now.</span>`}</li>`; }).join('')}</ul>`;
+}
+function takeBlock(Z, t, F, nm, gr) {   // the other side: other teams' salary dumps this team could take on (paid in picks) and sellers' veterans it could buy
+  const M = market(Z, F), dump = [], buy = [];
+  Object.entries(M).forEach(([team, L]) => L.forEach(x => x.I.forEach(d => { if (d.o.team === t.team) (x.kind === 'dump' ? dump : buy).push({ team, x, d }); })));
+  if (!dump.length && !buy.length) return '';
+  const li = L => `<ul class="small trade-list">${L.map(({ team, x, d }) => `<li>${ideaHtml(d, x, team, nm, gr, `From <a href="#season/${team}"><span class="team-tag">${team}</span></a>: ${nm(x.p)} <span class="muted">(${Math.round(d.match)}% fit for ${t.team})</span>`)}</li>`).join('')}</ul>`;
+  return `${dump.length ? `<h4>Salary dumps it could take on (${dump.length}) <span class="muted small">· other teams' toxic contracts that fit ${t.team} at ${SHOP.dumpFit}%+, with what ${t.team} sends back and the picks it would be paid (also listed under the dumping team's On the market)</span></h4>${li(dump)}` : ''}
+    ${buy.length ? `<h4>Sellers' veterans it could buy (${buy.length}) <span class="muted small">· losing teams' veterans that fit ${t.team} at ${SHOP.minFit}%+</span></h4>${li(buy)}` : ''}`;
 }
 function tradeBlock(Z, t, F, head = true) {   // one team's trade options and plausible trades (Trade Options tab and team pages)
   const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
@@ -2830,7 +2850,8 @@ function tradeBlock(Z, t, F, head = true) {   // one team's trade options and pl
       ${(L => L.length ? `<p class="small muted">Waived, off the roster: ${L.map(p => `${nm(p)} (${fmtDay(SALBY[p.pid].waived.date)})`).join(', ')}.</p>` : '')(t.players.filter(waivedOut))}
       ${R.length ? `<h4>Three-team trades (${R.length})</h4>${ringList(R, t.team)}` : ''}
       ${isContender(Z, t.team) ? `<p class="small"><span class="pill sv-elite">Contender</span> <span class="muted">${t.w}-${t.l}: a top team right now, so players grading ${CONTENDER.keep} or better are kept off the block${(k => k.length ? ` (${k.map(p => esc(p.name)).join(', ')})` : '')(t.players.filter(p => offBlock(Z, Object.assign({ team: t.team }, p))))}.</span></p>` : ''}
-      ${shopBlock(Z, t, F, deals, nm, gr, dm)}
+      ${shopBlock(Z, t, F, nm, gr, dm)}
+      ${takeBlock(Z, t, F, nm, gr)}
       <h4>Trade options (${W.length}) <span class="muted small">· his players on other teams' "who could help" lists</span></h4>
       ${W.length ? `<ul class="small">${W.map(w => `<li>${nm(w.x.p)} ${gr(w.x.p)} ${salTxt(w.x)} <span class="muted">(${esc(w.x.tags.join(', '))})</span>${dm(w.x.p.pid)}: wanted by ${w.by.sort((a, b) => b.match - a.match).map(b => `<a href="#season/${b.team}"><span class="team-tag">${b.team}</span></a> ${Math.round(b.match)}%`).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted small">None on another team\'s list right now.</p>'}
       <h4>Plausible trades (${deals.length})</h4>
