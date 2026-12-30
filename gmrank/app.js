@@ -1836,8 +1836,10 @@ function bindDraftRules(view) {
 async function renderDrafts(year, sub) {
   const view = $('#view');
   const I = await getJSON('data/drafts/index.json');
+  const LV = await liveDraft();
   if (year === 'schools') return renderSchools(view, I, sub);
   if (year === 'reranks') return renderReranks(view, I, sub);
+  if (LV && Number(year) === LV.year) return renderLiveDraft(view, I, LV.year);
   // a single draft (its main board), all drafts' main boards together, or the Other section: early entrants
   // who withdrew (the trailing block on each board), with the board they turned up on next
   const mode = ['all', 'other', 'noncollege', 'backtoschool'].includes(year) ? year : 'one';
@@ -1953,6 +1955,40 @@ async function renderDrafts(year, sub) {
   apply();
 }
 const DRAFT_PAGE = 20;
+// the live board for the coming draft (gmrank/prospects.py, rebuilt nightly from Barttorvik + the RealGM cron files)
+let LIVE_META = null, LIVE_P = null;
+function liveDraft() { return LIVE_P || (LIVE_P = getJSON('data/drafts/live.json').then(x => (LIVE_META = x)).catch(() => null)); }
+async function renderLiveDraft(view, I, year) {
+  const D = await draftYear(year);
+  const R = D.rows.map((r, i) => Object.assign(r, { _y: year, _i: i }));
+  const skills = I.skills.filter(k => R.some(r => r[k] != null));
+  const sc = Object.fromEntries(skills.map(k => [k, colScale(R, k)]));
+  const src = D.sources || {};
+  const q = r => esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '')).toLowerCase());
+  const id = r => `<td class="num rank" data-v="${r.rank}">${r.rank}</td><td class="name-cell"><a href="#prospect/${year}/${r._i}">${esc(r.name)}</a>${r.intl ? ' <span class="pill OK">INTL</span>' : ''}</td>`;
+  const p40 = (r, k, d = 1) => r.per40 && r.per40[k] != null ? dnum(r.per40[k], d) : '–';
+  view.innerHTML = `<h2>${year} NBA Draft: live board</h2>
+    <p class="lede">The ${year} class as the 2026-27 season unfolds, rebuilt every night. College stats come from Barttorvik (per-game counts and play-by-play shot profile: rim, mid-range, three, dunks and how many were assisted). International prospects come from RealGM, with their pro stats melded across every team this season, minutes-weighted. Skills are the sheet's: the same position rules (Guard, Wing, Big, and the Wing/Big hybrids) and each stat minus that position's fixed average, exactly as on the 2016-2026 boards. Pros and cons come from the sheet's PLAYERCOMPARISON formulas. <b>The rank is provisional</b>: college BPM shrunk by minutes, plus recruit rating and youth (RealGM PER for internationals). It stays that way until the comparison engine (Score, outcome odds, NBA comps) and our ML model cover this class.</p>
+    ${draftNav(I, year)}
+    <p class="small muted">Updated ${esc(D.updated || '')} · ${R.length} prospects (${src.ncaa || 0} NCAA, ${src.intl || 0} international) · RealGM files: ${src.realgm_files && src.realgm_files.length ? `${src.realgm_files.length} (newest ${esc(src.realgm_updated || '')})` : 'none yet. Until then the pool is Barttorvik only: top recruits, productive young players and last year\'s undrafted board players.'}</p>
+    <div class="toolbar"><input class="draft-filter" id="draft-filter" placeholder="Filter by name, school, position…"></div>
+    <h3>Board</h3>
+    <div class="table-wrap draft-wrap"><table class="draft-table"><thead><tr><th class="num">Rank</th><th>Name</th><th class="num">Age</th><th>Pos</th><th>Info</th><th class="num" title="Provisional prospect score">Prov.</th><th class="num">GP</th><th class="num">Min</th><th class="num" title="per 40 minutes">Pts/40</th><th class="num">Reb/40</th><th class="num">Ast/40</th><th class="num">3P%</th><th class="num">FT%</th><th class="num" title="Barttorvik box plus-minus (pro: PER)">BPM</th><th class="num" title="Barttorvik recruit rating">Rec</th><th>Pros</th><th>Cons</th></tr></thead><tbody>
+      ${R.map(r => `<tr data-q="${q(r)}">${id(r)}<td class="num">${dnum(r.Age, 1)}</td><td>${esc(r.Pos || '')}</td><td class="nowrap">${esc(r.Info || '')}</td><td class="num">${dnum(r.prov, 1)}</td><td class="num">${r.per40 ? r.per40.GP ?? '–' : '–'}</td><td class="num">${p40(r, 'MIN')}</td><td class="num">${p40(r, 'PTS')}</td><td class="num">${r.per40 ? dnum((r.per40.ORB || 0) + (r.per40.DRB || 0), 1) : '–'}</td><td class="num">${p40(r, 'AST')}</td><td class="num">${p40(r, '3P%')}</td><td class="num">${p40(r, 'FT%')}</td><td class="num">${r.college ? sgn(r.college.bpm, 1) : r.pro ? dnum(r.pro.PER, 1) : '–'}</td><td class="num">${r.college && r.college.rec_rank ? dnum(r.college.rec_rank, 1) : '–'}</td><td class="small">${tagPills(r.tag_pos, 'good')}</td><td class="small">${tagPills(r.tag_neg, 'bad')}</td></tr>`).join('')}</tbody></table></div>
+    <h3>Skills</h3>
+    <div class="table-wrap draft-wrap"><table class="draft-table"><thead><tr><th class="num">Rank</th><th>Name</th><th>Pos</th>${skills.map(k => `<th class="num">${esc(k)}</th>`).join('')}</tr></thead><tbody>
+      ${R.map(r => `<tr data-q="${q(r)}">${id(r)}<td>${esc(r.Pos || '')}</td>${skills.map(k => `<td class="num" style="${sc[k](r[k])}">${dnum(r[k], 2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="small muted">Red → white → green within the class. International prospects have no play-by-play, so Vert, PaintUse, Handles and Jumper are blank for them.</p>`;
+  sortableTables(view, '.draft-table');
+  view.querySelector('#draft-filter').addEventListener('input', e => { const v = e.target.value.trim().toLowerCase(); view.querySelectorAll('.draft-table tbody tr').forEach(tr => { tr.hidden = v && !(tr.dataset.q || '').includes(v); }); });
+}
+function perFortyBlock(r) {
+  const s = r.per40; if (!s) return '';
+  const k = [['GP', 0], ['MIN', 1], ['PTS', 1], ['FGA', 1], ['3PM', 1], ['3PA', 1], ['3P%', 1], ['FTA', 1], ['FT%', 1], ['ORB', 1], ['DRB', 1], ['AST', 1], ['STL', 1], ['BLK', 1], ['TOV', 1], ['PF', 1]];
+  const sp = [['dunk', 'Dunk%', 2], ['rim', 'AtRimRate', 1], ['astd', 'AstdRate', 1]].filter(([x]) => s[x] != null);
+  return `<h3>Stats (per 40 minutes${r.intl ? `, ${s.teams > 1 ? `melded across ${s.teams} teams` : 'all competitions'}, RealGM` : r.realgm ? ', RealGM' : ', Barttorvik'})</h3><div class="table-wrap"><table class="draft-table"><thead><tr>${k.map(([x]) => `<th class="num">${esc(x)}</th>`).join('')}${sp.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead><tbody><tr>${k.map(([x, d]) => `<td class="num">${dnum(s[x], d)}</td>`).join('')}${sp.map(([x, , d]) => `<td class="num">${dnum(s[x], d)}</td>`).join('')}</tr></tbody></table></div>
+    <p class="small muted">GP and Min are games and minutes a game; the rest are per 40. Dunk% = dunks made ÷ rim attempts, AtRimRate = share of shots at the rim, AstdRate = share of made shots assisted: the inputs behind Vert, PaintUse and Handles.</p>`;
+}
 // the Drafts tab's view switcher: a highlighted bar of every view (boards by year, all drafts, non-college,
 // withdrawn, school ratings, reranks), shown at the top of each draft page
 const DRAFT_VIEWS = [['all', 'All drafts'], ['noncollege', 'Non-college (international, pro, prep)'], ['other', 'Other (withdrew)'], ['backtoschool', 'Back to school'],
@@ -1961,7 +1997,7 @@ function draftNav(I, cur) {
   const pill = (v, label) => `<a class="dn-pill${String(cur) === String(v) ? ' active' : ''}" href="#drafts/${v}"${String(cur) === String(v) ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   return `<nav class="draft-nav" aria-label="Draft views">
     <div class="dn-row"><span class="dn-k">View</span>${DRAFT_VIEWS.map(([v, l]) => pill(v, l)).join('')}</div>
-    <div class="dn-row"><span class="dn-k">Draft</span>${[...I.years].sort((a, b) => b - a).map(y => pill(y, y)).join('')}</div></nav>`;
+    <div class="dn-row"><span class="dn-k">Draft</span>${LIVE_META ? pill(LIVE_META.year, `${LIVE_META.year} (live)`) : ''}${[...I.years].filter(y => !LIVE_META || y !== LIVE_META.year).sort((a, b) => b - a).map(y => pill(y, y)).join('')}</div></nav>`;
 }
 function draftViewSelect(I, cur) { return draftNav(I, cur); }
 function bindDraftView(view) {
@@ -2131,12 +2167,12 @@ function draftProfileBlock(r, year, I, D) {
   return `<h3>Draft profile (<a href="#drafts/${year}">${year} board</a>)</h3>
     ${r.other ? `<p class="small"><b>Declared for the ${year} draft and withdrew</b>${r.next_board ? ` · on the <a href="#drafts/${r.next_board}">${r.next_board} board</a>` : ''}. <a href="#drafts/other">Other section →</a></p>` : ''}
     <div class="stat-tiles" style="margin-bottom:12px">
-      <div class="tile"><div class="k">Class rank</div><div class="v ${dCls(st.rank)}">${r.pred && r.pred.class_rank ? `#${r.pred.class_rank}<span class="muted small"> of ${r.pred.class_of}</span>` : '–'}</div><div class="small muted">our model's rank in the ${year} class · sheet board #${r.rank ?? '–'}, score ${dnum(r.Score, 2)}${r.pick ? `<br>drafted #${r.pick} by ${r.drafted_by}` : year < new Date().getFullYear() || new Date().getMonth() > 5 ? '<br>undrafted' : ''}</div></div>
+      <div class="tile"><div class="k">Class rank</div><div class="v ${dCls(st.rank)}">${r.pred && r.pred.class_rank ? `#${r.pred.class_rank}<span class="muted small"> of ${r.pred.class_of}</span>` : '–'}</div><div class="small muted">${r.pred && r.pred.provisional ? `provisional rank in the live ${year} class (prospect score ${dnum(r.prov, 1)}: college BPM, recruit rating, age), updated nightly` : `our model's rank in the ${year} class · sheet board #${r.rank ?? '–'}, score ${dnum(r.Score, 2)}`}${r.pick ? `<br>drafted #${r.pick} by ${r.drafted_by}` : year < new Date().getFullYear() || (year == new Date().getFullYear() && new Date().getMonth() > 5) ? '<br>undrafted' : ''}</div></div>
       ${r.rerank ? `<div class="tile"><div class="k">Rerank</div><div class="v">#${r.rerank.rerank}<span class="muted small"> of ${r.rerank.of}</span></div><div class="small muted">where he ranks in the ${year} class so far (<a href="#drafts/reranks/${year}">rerank</a>)${r.rerank.bust ? ' <span class="d-tag bad">bust</span>' : ''}${r.pred && r.pred.class_rank ? `<br>${r.rerank.rerank < r.pred.class_rank ? `${r.pred.class_rank - r.rerank.rerank} spot${r.pred.class_rank - r.rerank.rerank === 1 ? '' : 's'} better than our class rank` : r.rerank.rerank > r.pred.class_rank ? `${r.rerank.rerank - r.pred.class_rank} spot${r.rerank.rerank - r.pred.class_rank === 1 ? '' : 's'} worse than our class rank` : 'same as our class rank'}` : ''}</div></div>` : ''}
       <div class="tile"><div class="k">Background</div><div class="small"><span class="${dCls(st.info)}">${esc(r.school || '–')}</span>${r.school_tier ? ` ${schoolPill(r.school_tier)}` : ''}${r.intl ? ' <span class="pill OK">INTERNATIONAL</span>' : ''}<br>${htFmt(r.height_in)}, ${r.weight ?? '–'} lb · ${esc(r.Pos || '')} · age ${dnum(r.Age, 1)} at the draft${r['Birth City'] ? `<br>born ${esc(r['Birth City'])}` : ''}</div></div>
       <div class="tile"><div class="k">Prospect strengths</div><div class="small">${(r.strengths || []).length ? r.strengths.map(esc).join(', ') : '<span class="muted">none in his class\'s top quarter</span>'}</div></div>
       <div class="tile"><div class="k">Prospect weaknesses</div><div class="small">${(r.weaknesses || []).length ? r.weaknesses.map(esc).join(', ') : '<span class="muted">none in his class\'s bottom quarter</span>'}</div></div>
-      ${r.pred ? `<div class="tile"><div class="k">Our model</div><div class="v">${r.pred.mpg} min/g</div><div class="small muted">VORP ${sgn(r.pred.vorp_per, 2)} per season, first ${I && I.model ? I.model.years_out : 4} seasons${r.pred.oof ? ' (out-of-fold)' : ''}${r.pred.rr_rank ? `<br>rerank model: #${r.pred.rr_rank} of ${r.pred.rr_of} in his class` : ''}${r.pred.tall_playmaker ? `<br>includes ${sgn(r.pred.tall_playmaker, 2)} tall-playmaker calibration` : ''}${r.pred.low_volume ? `<br>includes ${sgn(r.pred.low_volume, 2)} low-volume-scorer calibration (under 10 pts in college)` : ''}${r.pred.scout ? `<br>scout-adjusted from ${sgn(r.pred.model_vorp_per, 2)}: ${esc(r.pred.scout.join(', '))}` : ''}</div></div>` : ''}
+      ${r.pred && !r.pred.provisional ? `<div class="tile"><div class="k">Our model</div><div class="v">${r.pred.mpg} min/g</div><div class="small muted">VORP ${sgn(r.pred.vorp_per, 2)} per season, first ${I && I.model ? I.model.years_out : 4} seasons${r.pred.oof ? ' (out-of-fold)' : ''}${r.pred.rr_rank ? `<br>rerank model: #${r.pred.rr_rank} of ${r.pred.rr_of} in his class` : ''}${r.pred.tall_playmaker ? `<br>includes ${sgn(r.pred.tall_playmaker, 2)} tall-playmaker calibration` : ''}${r.pred.low_volume ? `<br>includes ${sgn(r.pred.low_volume, 2)} low-volume-scorer calibration (under 10 pts in college)` : ''}${r.pred.scout ? `<br>scout-adjusted from ${sgn(r.pred.model_vorp_per, 2)}: ${esc(r.pred.scout.join(', '))}` : ''}</div></div>` : ''}
       ${r.pred && r.pred.tier ? `<div class="tile"><div class="k">Model tier (pre-draft)</div><div class="v">${tierPill(r.pred.tier)}</div><div class="small muted">VORP rank #${r.pred.class_rank} of ${r.pred.class_of} in the ${year} class (${esc(r.pred.class_tier)} by class rank) · #${r.pred.all_rank} of ${r.pred.all_of} over all classes (${r.pred.all_pct} percentile)</div></div>
       ${r.actual ? `<div class="tile"><div class="k">How it went</div><div class="v">${tierPill(r.actual.tier)}</div><div class="small muted">first ${r.actual.seasons} NBA season${r.actual.seasons > 1 ? 's' : ''}${r.actual.complete ? '' : ' (so far)'} · career (${r.actual.career_seasons} seasons): ${esc(r.actual.career_tier)}, ${sgn(r.actual.career_vorp_per, 2)} VORP a season${r.rerank ? `<br>vs his draft slot: reranked #${r.rerank.rerank} of ${r.rerank.of} in his class, ${sgn(r.rerank.score, 1)}${r.rerank.bust ? ' <span class="d-tag bad">bust</span>' : ''} (<a href="#drafts/reranks/${year}">rerank</a>)` : ''}${r.latest ? `<br>latest (${r.latest.season - 1}-${String(r.latest.season).slice(2)}): ${r.latest.g ? `${r.latest.g} games, ${r.latest.mpg} min, BPM ${sgn(r.latest.bpm, 1)}, VORP ${dnum(r.latest.vorp, 1)}` : 'did not play'}` : ''}${r.nba_missed != null ? `<br>missed ${Math.round(r.nba_missed * 100)}% of games in his rotation seasons (15+ min)` : ''}</div></div>` : ''}
       ${r.injury_risk ? `<div class="tile"><div class="k">Availability risk</div><div class="v ${r.injury_risk.comp_missed > r.injury_risk.league * 1.25 ? 'd-col-red' : r.injury_risk.comp_missed < r.injury_risk.league * 0.8 ? 'd-col-green' : ''}">${Math.round(r.injury_risk.comp_missed * 100)}% games missed</div><div class="small muted">in rotation seasons by his ${r.injury_risk.n} closest past prospects who became rotation players (all drafted rotation players: ${Math.round(r.injury_risk.league * 100)}%); most: ${r.injury_risk.most.map(m => `${esc(m.name)} ${Math.round(m.missed * 100)}%`).join(', ')}${r.injury_risk.college_missed != null ? ` · he missed ${r.injury_risk.college_missed} college games over ${r.injury_risk.college_seasons} season${r.injury_risk.college_seasons > 1 ? 's' : ''}` : ''}</div></div>` : ''}
@@ -2159,16 +2195,17 @@ function draftProfileBlock(r, year, I, D) {
 async function renderProspect(year, i) {
   const view = $('#view');
   const I = await getJSON('data/drafts/index.json');
+  await liveDraft();
   const D = await draftYear(year);
   const r = D.rows[Number(i)];
   if (!r) { view.innerHTML = '<p class="empty">Prospect not found.</p>'; return; }
   let season = null;
   if (r.pid) { try { season = await getJSON(`data/season/players/${r.pid}.json`); } catch (e) { season = null; } }
   view.innerHTML = `<a class="back" href="#drafts/${year}">← ${year} draft</a>
-    <div class="hero"><div class="who"><h2 class="${dCls(r.style.name)}">${esc(r.name)}</h2>${year < new Date().getFullYear() || new Date().getMonth() > 5 ? ageLine(r.Age, year, null, r.pid) : ''}<p>${year} draft · ${esc(r.Info || '')}${r.pid ? ` · <a href="https://www.basketball-reference.com/players/${r.pid[0]}/${r.pid}.html">Basketball-Reference</a>` : ''}${season ? ` · <a href="#splayer/${r.pid}">${seasonLabel(S._season ? S._season.season : 2027)} games</a>` : ''}</p></div>
+    <div class="hero"><div class="who"><h2 class="${dCls(r.style.name)}">${esc(r.name)}</h2>${year < new Date().getFullYear() || (year == new Date().getFullYear() && new Date().getMonth() > 5) ? ageLine(r.Age, year, null, r.pid) : ''}<p>${year} draft · ${esc(r.Info || '')}${r.pid ? ` · <a href="https://www.basketball-reference.com/players/${r.pid[0]}/${r.pid}.html">Basketball-Reference</a>` : ''}${season ? ` · <a href="#splayer/${r.pid}">${seasonLabel(S._season ? S._season.season : 2027)} games</a>` : ''}</p></div>
       ${r.nba ? `<div class="stat-tiles"><div class="tile"><div class="k">NBA so far</div><div class="v">${r.nba.mpg} min/g</div><div class="small muted">${r.nba.seasons} seasons, ${r.nba.games} games · BPM ${sgn(r.nba.bpm, 1)} · VORP ${r.nba.vorp}</div></div></div>` : ''}</div>
     <div id="sty-slot"></div>
-    ${draftProfileBlock(r, year, I, D)}`;
+    ${draftProfileBlock(r, year, I, D)}${D.live ? perFortyBlock(r) : ''}`;
   if (r.pid) hasPlayerPage(r.pid).then(ok => { if (ok) { const h = view.querySelector('.hero .who h2'); if (h) h.insertAdjacentHTML('afterend', `<p class="small"><a href="#splayer/${r.pid}">Player page: NBA style, salary and more →</a></p>`); } });
   styleSlot(view, r.pid, { ...r, year });
 }
