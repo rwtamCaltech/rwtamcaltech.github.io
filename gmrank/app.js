@@ -1519,7 +1519,7 @@ function teamFit(Z, t) {
 }
 // playing well and not squeezed out of the rotation: his team may not sell, or he may cost more
 const costly = x => !x.tags.includes('Minutes well down') && x.p.grade && x.p.grade !== 'N/A' && gAtLeast(x.p.grade, 'B-');
-const salOf = x => { const c = SALBY[x.p.pid] && SALBY[x.p.pid].contract; return c ? c.salary : null; };
+const salOf = x => { if (x.p.team && staleDeal(x.p)) return null; const c = SALBY[x.p.pid] && SALBY[x.p.pid].contract; return c ? c.salary : null; };
 const salTxt = x => { const v = salOf(x); return `<span class="muted">${v == null ? 'no contract on file' : money(v)}</span>`; };
 const salOk = (a, b) => Math.max(a, b) <= 1.25 * Math.min(a, b) + 250000;
 function salaryCheck(ours, theirs) {   // best salary-legal combination: one-for-one, or either side's group together
@@ -2638,7 +2638,7 @@ async function renderRatings() {
 let DEMAND = null;
 async function demandData() { if (!DEMAND) { try { DEMAND = await getJSON('data/styles/demand.json'); } catch (e) { DEMAND = { players: [] }; } } return DEMAND; }
 const demandOf = pid => { const d = DEMAND && DEMAND.players.find(x => x.pid === pid); return d ? d.n : 0; };
-const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected)'],
+const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected) or three second-round picks'],
   [60, 'a first-round pick'], [Infinity, 'a first-round pick and a second-round pick']];
 const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5, cheap: 3e6, repl: 30 };
 function tradeValue(p) {   // what a team gives up or gets, on this season's form
@@ -2685,7 +2685,7 @@ const sideValue = L => { const v = L.map(x => tradeValue(x.p)).sort((a, b) => b 
 const FILL = { mpg: 12, sal: 15e6, track: 70 };   // never ballast: a proven player who is barely playing (hurt) — a 70th-percentile+ track record (Kon Knueppel)
 function fillers(Z, team, used) {   // salary ballast: end-of-bench players (under 12 min/g) on $15M or less, never an injured starter
   const t = Z.teams.find(o => o.team === team); if (!t) return [];
-  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal && trackPrior(p.pid) < FILL.track)
+  return t.players.filter(p => !used.has(p.pid) && SALBY[p.pid] && SALBY[p.pid].contract && !staleDeal(p) && !waivedOut(p) && p.mpg < FILL.mpg && SALBY[p.pid].contract.salary <= FILL.sal && trackPrior(p.pid) < FILL.track)
     .map(p => ({ p, sal: SALBY[p.pid].contract.salary })).sort((a, b) => a.sal - b.sal);
 }
 function planTrade(Z, t, o, get, give) {   // t gets `get` (o's players), o gets `give` (t's players); the best plausible version or null
@@ -2721,15 +2721,19 @@ const offBlock = (Z, p) => isContender(Z, p.team) && p.grade && p.grade !== 'N/A
 // a free agent who signs can't be traded until Dec 15 or 3 months after signing, whichever is later: past the deadline = not this season (Kevin Porter Jr., Nov 25)
 const SIGN = { months: 3, deadline: { 2027: '2027-02-04' } };   // deadline: about the first Thursday of February
 const tradeDeadline = Z => SIGN.deadline[Z.season] || `${Z.season}-02-05`;
-function signLock(Z, pid) {   // {signed, eligible} when a new signing can't be traded before the deadline
-  const r = SALBY[pid]; if (!r || !r.signed) return null;
-  const d = new Date(r.signed + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + SIGN.months);
+function signLock(Z, p) {   // {signed, eligible} when his new deal with his current team can't be traded before the deadline
+  const r = SALBY[p.pid], s = r && r.signed; if (!s || s.team !== p.team) return null;
+  const d = new Date(s.date + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + SIGN.months);
   const e = d.toISOString().slice(0, 10), dec = `${Z.season - 1}-12-15`, eligible = e > dec ? e : dec;
-  return eligible > tradeDeadline(Z) ? { signed: r.signed, eligible } : null;
+  return eligible > tradeDeadline(Z) ? { signed: s.date, eligible } : null;
 }
+// waived by his team since signing there: not on the roster any more (Mason Plumlee)
+const waivedOut = p => { const r = SALBY[p.pid], w = r && r.waived; return !!(w && w.team === p.team && (!r.signed || r.signed.team !== p.team || r.signed.date <= w.date)); };
+// the contract on file is with a team that waived him: dead money there, not what his new team pays (Gary Trent Jr.: Milwaukee's $15.2M, now with Portland)
+const staleDeal = p => { const r = SALBY[p.pid], w = r && r.waived; return !!(w && w.team === r.team && r.team !== p.team); };
 const CORNER = 100;   // trade value 100+ (Jokić, Barnes, Cade, SGA...): a franchise cornerstone isn't shopped, unless his team is a seller
 const cornerstone = p => !SELLERS.has(p.team) && tradeValue(p) >= CORNER;
-const unavailable = (Z, p) => offBlock(Z, p) || !!signLock(Z, p.pid) || cornerstone(p);
+const unavailable = (Z, p) => offBlock(Z, p) || !!signLock(Z, p) || waivedOut(p) || cornerstone(p);
 // really bad teams sell: a veteran (27+) grading B or better, or on an expiring deal grading C or better, is on the market
 const SELLER = { pct: 0.30, games: 15, age: 27, minG: 10, grade: 'B', rental: 'C', adj: 5 };
 let SELLERS = new Set();
@@ -2742,7 +2746,7 @@ function sellerVet(p) {   // 'rental' (expiring) / 'control' (2+ years left) / n
   return left <= 1 && gAtLeast(p.grade, SELLER.rental) ? 'rental' : null;
 }
 // a toxic contract on a struggling player: his team would pay to move him
-const dumpable = p => { const c = SALBY[p.pid] && SALBY[p.pid].contract; return !!(c && c.tag === 'Toxic contract' && p.grade && p.grade !== 'N/A' && !gAtLeast(p.grade, 'B-') && (p.grade_pct ?? 100) < 50); };
+const dumpable = p => { const c = SALBY[p.pid] && SALBY[p.pid].contract; return !!(c && !staleDeal(p) && c.tag === 'Toxic contract' && p.grade && p.grade !== 'N/A' && !gAtLeast(p.grade, 'B-') && (p.grade_pct ?? 100) < 50); };
 const SHOP = { suitors: 3, minFit: 45, dumpFit: 35, core: 3 };   // a team paid in picks to take a dump needs less of a fit
 function shopIdeas(Z, F, p, dump) {   // his best-fitting suitors (fit 45+) and what each would send back
   const val = tradeValue(p), sal = SALBY[p.pid].contract.salary, out = [];
@@ -2751,7 +2755,7 @@ function shopIdeas(Z, F, p, dump) {   // his best-fitting suitors (fit 45+) and 
     .filter(q => q.x && q.x.match >= (dump ? SHOP.dumpFit : SHOP.minFit)).sort((a, b) => b.x.match - a.x.match);
   for (const { o, x } of suit) { if (out.length >= SHOP.suitors) break;
     const core = new Set([...o.players].sort((a, b) => b.games * b.mpg - a.games * a.mpg).slice(0, SHOP.core).map(q => q.pid));   // his three biggest-minute players stay
-    let pool = o.players.filter(q => !core.has(q.pid) && SALBY[q.pid] && SALBY[q.pid].contract && !unavailable(Z, q)).map(q => ({ p: q, sal: SALBY[q.pid].contract.salary }));
+    let pool = o.players.filter(q => !core.has(q.pid) && SALBY[q.pid] && SALBY[q.pid].contract && !staleDeal(q) && !unavailable(Z, q)).map(q => ({ p: q, sal: SALBY[q.pid].contract.salary }));
     // salary going back is only players the buyer values below average (expiring deals first): a seller wants picks and cap room, not veterans,
     // and a team taking a dump gets paid in picks; the picks settle the value gap either way
     pool = pool.filter(z => tradeValue(z.p) < TV.prior);
@@ -2797,7 +2801,7 @@ function ringList(R, me) {   // three-team rings; `me` (a team) is listed first
 const fmtDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 function shopBlock(Z, t, F, deals, nm, gr, dm) {   // a losing team's veterans not already in a plausible trade, and toxic contracts the team would pay to move, with ideas
   const listed = new Set(deals.flatMap(d => d.B.map(z => z.p.pid))), sv = SELLERS.has(t.team);
-  const L = t.players.filter(p => !unavailable(Z, p) && SALBY[p.pid] && SALBY[p.pid].contract)
+  const L = t.players.filter(p => !unavailable(Z, p) && !staleDeal(p) && SALBY[p.pid] && SALBY[p.pid].contract)
     .map(p => ({ p, kind: dumpable(p) ? 'dump' : sv && !listed.has(p.pid) ? sellerVet(p) : null })).filter(x => x.kind);
   if (!L.length) return '';
   const why = { rental: 'expiring vet on a losing team: a rental the team should move before he walks, so buyers pay less', control: 'vet under contract on a losing team: the team doesn\'t have to sell, so buyers pay up', dump: 'toxic contract and struggling: the team would pay to move him' };
@@ -2819,7 +2823,8 @@ function tradeBlock(Z, t, F, head = true) {   // one team's trade options and pl
     return `<section class="trade-team">${head ? `<h3><a href="#season/${t.team}"><span class="team-tag">${t.team}</span> ${esc(t.team_name)}</a></h3>` : ''}
       ${needsLine(Z, t, F)}
       ${(L => L.length ? `<p class="small muted">Franchise cornerstones (trade value ${CORNER}+), not shopped: ${L.map(p => esc(p.name)).join(', ')}.</p>` : '')(t.players.filter(cornerstone))}
-      ${(L => L.length ? `<p class="small"><span class="pill sv-mid">Not tradeable this season</span> ${L.map(([p, k]) => `${nm(p)} <span class="muted">(signed ${fmtDay(k.signed)}: a new signing can't be traded until ${fmtDay(k.eligible)}, after the ~${fmtDay(tradeDeadline(Z))} deadline)</span>`).join(', ')}</p>` : '')(t.players.map(p => [p, signLock(Z, p.pid)]).filter(x => x[1]))}
+      ${(L => L.length ? `<p class="small"><span class="pill sv-mid">Not tradeable this season</span> ${L.map(([p, k]) => `${nm(p)} <span class="muted">(signed ${fmtDay(k.signed)}: a new signing can't be traded until ${fmtDay(k.eligible)}, after the ~${fmtDay(tradeDeadline(Z))} deadline)</span>`).join(', ')}</p>` : '')(t.players.filter(p => !waivedOut(p)).map(p => [p, signLock(Z, p)]).filter(x => x[1]))}
+      ${(L => L.length ? `<p class="small muted">Waived, off the roster: ${L.map(p => `${nm(p)} (${fmtDay(SALBY[p.pid].waived.date)})`).join(', ')}.</p>` : '')(t.players.filter(waivedOut))}
       ${R.length ? `<h4>Three-team trades (${R.length})</h4>${ringList(R, t.team)}` : ''}
       ${isContender(Z, t.team) ? `<p class="small"><span class="pill sv-elite">Contender</span> <span class="muted">${t.w}-${t.l}: a top team right now, so players grading ${CONTENDER.keep} or better are kept off the block${(k => k.length ? ` (${k.map(p => esc(p.name)).join(', ')})` : '')(t.players.filter(p => offBlock(Z, Object.assign({ team: t.team }, p))))}.</span></p>` : ''}
       ${shopBlock(Z, t, F, deals, nm, gr, dm)}
