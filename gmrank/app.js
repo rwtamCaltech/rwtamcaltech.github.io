@@ -2711,16 +2711,34 @@ function tradesFor(Z, t, F) {
     if (theirs.length && ours.length) { const d = planTrade(Z, t, o, ours, theirs); if (d) deals.push(Object.assign(d, { o })); } });
   return { W: Object.values(wanted).sort((a, b) => b.by.length - a.by.length || b.x.match - a.x.match), deals: deals.sort((a, b) => b.fit - a.fit) };
 }
+const pickPill = k => ` <span class="pill sv-elite" title="${k.from} gives up the pick; ${k.to} receives it">+ receives ${esc(k.what)} from ${k.from}</span>`;
+function needsLine(Z, t, F) {   // what the team is short of: box-score categories in the league's bottom 10, and style needs (the biggest count in the fit)
+  const f = F[t.team], T = f && f.T, TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team];
+  const box = f && f.bad ? f.bad.map(c => `${esc(c[1])} <span class="muted">${ordinal(T[c[0]].rank)}</span>`) : [];
+  const sty = TN && TN.deficits ? TN.deficits.map((x, n) => `${n < NEED_TOP ? '<b>' : ''}${esc(x.f.label)}${n < NEED_TOP ? '</b>' : ''} <span class="muted">${ordinal(x.rank)}</span>`) : [];
+  if (!box.length && !sty.length) return '<p class="small muted">Needs: none in the league\'s bottom 10.</p>';
+  return `<p class="small trade-needs"><b>Needs</b> <span class="muted">(league rank of 30)</span>: ${box.length ? `box score: ${box.join(', ')}` : ''}${box.length && sty.length ? ' · ' : ''}${sty.length ? `style: ${sty.join(', ')}` : ''}</p>`;
+}
+function ringList(R, me) {   // three-team rings; `me` (a team) is listed first
+  const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
+  const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
+  const order = r => { const i = me ? r.legs.findIndex(l => l.team === me) : 0; return [...r.legs.slice(i), ...r.legs.slice(0, i)]; };
+  return `<ul class="small trade-list">${R.map(r => `<li>${order(r).map(l => `<b><a href="#season/${l.team}"><span class="team-tag">${l.team}</span></a> gets</b> ${nm(l.gets.p)} ${gr(l.gets.p)} <span class="muted">${money(salOf(l.gets))}, ${Math.round(l.gets.match)}% fit, from ${l.from}</span>${r.picks.filter(k => k.to === l.team).map(pickPill).join('')} <span class="muted">· sends ${esc(l.sends.p.name)} (${money(salOf(l.sends))})${r.picks.filter(k => k.from === l.team).map(k => ` and ${esc(k.what)} to ${k.to}`).join('')} · value ${l.net >= 0 ? '+' : ''}${l.net.toFixed(0)}</span>`).join('<br>')}
+      <br>${r.picks.length ? r.picks.map(k => `<span class="pill sv-mid">Pick: <b>${k.from}</b> sends ${esc(k.what)} → <b>${k.to}</b></span>`).join(' ') : '<span class="muted">Even on value (no team gains 10+): no picks.</span>'}</li>`).join('')}</ul>`;
+}
 function tradeBlock(Z, t, F, head = true) {   // one team's trade options and plausible trades (Trade Options tab and team pages)
   const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
   const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
   const dm = pid => { const n = demandOf(pid), k = SUITORS[pid] || 0;
     return (n ? ` <span class="pill sv-good small" title="Listed among the best complements (best fits now) of ${n} player${n === 1 ? '' : 's'} this season">in ${n} best-complement list${n === 1 ? '' : 's'}</span>` : '')
       + (k > 1 ? ` <span class="pill sv-mid small" title="On ${k} teams' who-could-help lists">wanted by ${k} teams</span>` : ''); };
-  const pickIn = (d, team) => d.pick && d.pick.to === team ? ` + <span class="pill sv-good">${esc(d.pick.what)} from ${d.pick.from}</span>` : '';
+  const pickIn = (d, team) => d.pick && d.pick.to === team ? pickPill(d.pick) : '';
   const filler = L => L.length ? ` + ${L.map(z => `${nm(z.p)} <span class="muted">${money(z.sal)}, filler</span>`).join(' + ')}` : '';
   const { W, deals } = tradesFor(Z, t, F);
+  const R = (Z._rings = Z._rings || threeTeams(Z, F)).filter(r => r.legs.some(l => l.team === t.team));
     return `<section class="trade-team">${head ? `<h3><a href="#season/${t.team}"><span class="team-tag">${t.team}</span> ${esc(t.team_name)}</a></h3>` : ''}
+      ${needsLine(Z, t, F)}
+      ${R.length ? `<h4>Three-team trades (${R.length})</h4>${ringList(R, t.team)}` : ''}
       ${isContender(Z, t.team) ? `<p class="small"><span class="pill sv-elite">Contender</span> <span class="muted">${t.w}-${t.l}: a top team right now, so players grading ${CONTENDER.keep} or better are kept off the block${(k => k.length ? ` (${k.map(p => esc(p.name)).join(', ')})` : '')(t.players.filter(p => offBlock(Z, Object.assign({ team: t.team }, p))))}.</span></p>` : ''}
       <h4>Trade options (${W.length}) <span class="muted small">· his players on other teams' "who could help" lists</span></h4>
       ${W.length ? `<ul class="small">${W.map(w => `<li>${nm(w.x.p)} ${gr(w.x.p)} ${salTxt(w.x)} <span class="muted">(${esc(w.x.tags.join(', '))})</span>${dm(w.x.p.pid)}: wanted by ${w.by.sort((a, b) => b.match - a.match).map(b => `<a href="#season/${b.team}"><span class="team-tag">${b.team}</span></a> ${Math.round(b.match)}%`).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted small">None on another team\'s list right now.</p>'}
@@ -2756,14 +2774,10 @@ function threeTeams(Z, F) {   // A gets x from B, B gets y from C, C gets z from
     out.push(r); });
   return out;
 }
-function ringBlock(rings, sel) {
-  const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
-  const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
-  const R = sel ? rings.filter(r => r.legs.some(l => l.team === sel)) : rings;
-  return `<section class="trade-team"><h3>Three-team ideas (${R.length})</h3>
-    <p class="muted small">Each team gets a player on its own <a href="#season">who could help</a> list from one partner and sends a player the third team wants; salaries match for every team, and at least one of the three pairs couldn't do it as a two-way deal (neither wants a player from the other). Ranked by the lowest of the three fits; up to ${RING.perTeam} per team, each player once. Picks: a team that gains ${TRADE_PICKS[0][0]}+ on value (same scale as below) sends a pick to the team that gives up the most.</p>
-    ${R.length ? `<ul class="small trade-list">${R.map(r => `<li>${r.legs.map(l => `<b><a href="#season/${l.team}"><span class="team-tag">${l.team}</span></a> gets</b> ${nm(l.gets.p)} ${gr(l.gets.p)} <span class="muted">${money(salOf(l.gets))}, ${Math.round(l.gets.match)}% fit, from ${l.from}; sends ${esc(l.sends.p.name)} (${money(salOf(l.sends))}) · value ${l.net >= 0 ? '+' : ''}${l.net.toFixed(0)}</span>`).join('<br>')}
-      <br>${r.picks.length ? r.picks.map(k => `<span class="pill sv-mid">Pick: <b>${k.from}</b> sends ${esc(k.what)} → <b>${k.to}</b></span>`).join(' ') : '<span class="muted">Even on value (no team gains 10+): no picks.</span>'}</li>`).join('')}</ul>` : '<p class="muted small">None right now.</p>'}</section>`;
+function ringBlock(rings) {   // all rings, on top of the Trade Options tab
+  return `<section class="trade-team"><h3>Three-team ideas (${rings.length})</h3>
+    <p class="muted small">Each team gets a player on its own <a href="#season">who could help</a> list from one partner and sends a player the third team wants; salaries match for every team, and at least one of the three pairs couldn't do it as a two-way deal (neither wants a player from the other). Ranked by the lowest of the three fits; up to ${RING.perTeam} per team, each player once. Picks: a team that gains ${TRADE_PICKS[0][0]}+ on value (same scale as below) sends a pick to the team that gives up the most. Each team's rings are also listed under its own header.</p>
+    ${rings.length ? ringList(rings) : '<p class="muted small">None right now.</p>'}</section>`;
 }
 const allFits = Z => { const F = {}; Z.teams.filter(o => o.games).forEach(o => { F[o.team] = fitCandidates(Z, o); });
   SUITORS = {}; Object.values(F).forEach(f => f && new Set(f.C.filter(x => !x.hist).map(x => x.p.pid)).forEach(pid => { SUITORS[pid] = (SUITORS[pid] || 0) + 1; }));
@@ -2778,7 +2792,7 @@ async function renderTrades(sel) {
   view.innerHTML = `<h2>${seasonLabel(Z.season)} Trade Options</h2>
     <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward his track record by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700); the track record is his preseason projection (the last two seasons' BPM) as a percentile, itself pulled toward an average player's when it rests on few minutes, and for players 23 or younger it can only help, minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, plus demand (up to +10 for how many best-complement lists he is in, on a log scale, and +2 for each team beyond the first that wants him, up to +6), and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Contenders</b> (a .620 win percentage or better over 15+ games, a real top team right now) don't trade players grading B or better, so those are left off both lists. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
     <div class="toolbar"><label class="small">Team <select id="trade-team"><option value="">All teams</option>${[...Z.teams].sort((a, b) => a.team_name.localeCompare(b.team_name)).map(o => `<option value="${o.team}"${o.team === sel ? ' selected' : ''}>${esc(o.team_name)}</option>`).join('')}</select></label></div>
-    ${ringBlock(threeTeams(Z, F), sel)}
+    ${sel ? '' : ringBlock(Z._rings = threeTeams(Z, F))}
     ${teams.map(t => tradeBlock(Z, t, F)).join('')}`;
   $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
 }
