@@ -2642,13 +2642,24 @@ function tradeValue(p) {   // what a team gives up or gets, on this season's for
   // grade percentile shrunk toward an average player (40th) by minutes: ~140 min counts about a quarter, ~700 about two thirds
   const m = (p.games || 0) * (p.mpg || 0), w = m / (m + TV.k);
   const r = SALBY[p.pid], c = r && r.contract, st = STY_BY && STY_BY[p.pid], fl = (st && st.flags) || [];
-  let v = w * (p.grade_pct ?? TV.prior) + (1 - w) * TV.prior;
+  let v = w * (p.grade_pct ?? TV.prior) + (1 - w) * trackPrior(p.pid);   // a short season leans on his track record, not a blank 40th
   if (fl.includes('washed')) v -= TV.washed;   // flagged washed up / should be out of the league
   if (fl.includes('out')) v -= TV.out;
   const age = r && r.age; if (age != null) v += age <= TV.young ? TV.age : age >= TV.old ? -TV.age : 0;
   v += tradeDemand(p.pid).bonus;   // in demand: best-complement lists and how many teams want him
   return v + (c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0);   // plus a bit for a team-friendly contract, minus for an overpaid one
 }
+const TRACK = { min: 500, k: 600 };   // track record: the preseason projection (last two seasons' BPM, plus development), as a percentile of 500+ minute players
+let BPM_SORTED = null;
+function trackPct(pid) {   // {pct, w} or null: w grows with projected minutes (1,760 min ~ .75; 480 ~ .45)
+  const r = SALBY[pid]; if (!r || r.bpm == null || !r.mp) return null;
+  if (!BPM_SORTED) BPM_SORTED = Object.values(SALBY).filter(x => x.bpm != null && x.mp >= TRACK.min).map(x => x.bpm).sort((a, b) => a - b);
+  const below = BPM_SORTED.filter(b => b < r.bpm).length;
+  return { pct: 100 * below / Math.max(1, BPM_SORTED.length), w: r.mp / (r.mp + TRACK.k) };
+}
+const TRACK_YOUNG = 23;   // 23 and under: still developing, so a weak track record doesn't drag a breakout season down (it can only help)
+const trackPrior = pid => { const t = trackPct(pid); if (!t) return TV.prior; const v = TV.prior + t.w * (t.pct - TV.prior), a = SALBY[pid] && SALBY[pid].age;
+  return a != null && a <= TRACK_YOUNG ? Math.max(TV.prior, v) : v; };
 let SUITORS = {};   // pid -> how many teams have him on their who-could-help list (set by allFits)
 function tradeDemand(pid) {   // best-complement lists: up to +10 on a log scale (1 list +1.4, 5 +3.6, 28 +6.7, 75 +8.6); each extra suitor +2, up to +6
   const n = demandOf(pid), k = SUITORS[pid] || 0, a = Math.min(10, 2 * Math.log(1 + n)), b = Math.min(6, 2 * Math.max(0, k - 1));
@@ -2718,6 +2729,42 @@ function tradeBlock(Z, t, F, head = true) {   // one team's trade options and pl
           <br><b><a href="#season/${d.o.team}"><span class="team-tag">${d.o.team}</span></a> gets</b> ${d.B.map(z => `${nm(z.p)} ${gr(z.p)} <span class="muted">${money(salOf(z))}, ${Math.round(z.match)}% fit</span>${dm(z.p.pid)}`).join(' + ')}${filler(d.fb)}${pickIn(d, d.o.team)}
           <br><span class="muted">Salaries ${money(d.x)} ↔ ${money(d.y)}.</span> ${d.pick ? `<span class="pill sv-mid">Pick: <b>${d.pick.from}</b> sends ${esc(d.pick.what)} → <b>${d.pick.to}</b></span> <span class="muted">(${d.pick.from} gets the better end on value, gap ${Math.abs(d.gap).toFixed(0)}, so ${d.pick.from} gives up the pick and ${d.pick.to} receives it)</span>` : '<span class="muted">Even on value (gap under 10): no picks.</span>'}</li>`).join('')}</ul>` : '<p class="muted small">No plausible two-way trades right now.</p>'}</section>`;
 }
+const RING = { perTeam: 3 };
+function threeTeams(Z, F) {   // A gets x from B, B gets y from C, C gets z from A: each player is on his new team's who-could-help list, and each team's salaries match
+  const want = {};
+  Z.teams.forEach(a => { if (!F[a.team]) return; want[a.team] = {};
+    F[a.team].C.filter(x => !x.hist && !offBlock(Z, x.p) && salOf(x) != null).forEach(x => (want[a.team][x.p.team] = want[a.team][x.p.team] || []).push(x)); });
+  const two = new Set(); Object.keys(want).forEach(a => Object.keys(want[a]).forEach(b => { if (want[b] && want[b][a]) two.add([a, b].sort().join('-')); }));
+  const res = [];
+  for (const a of Object.keys(want)) for (const b of Object.keys(want[a])) for (const c of Object.keys(want[b] || {})) {
+    if (c === a || !(want[c] || {})[a] || !(a < b && a < c)) continue;
+    const fresh = [[a, b], [b, c], [c, a]].filter(([p, q]) => !two.has([p, q].sort().join('-'))).length;
+    if (!fresh) continue;   // every pair could already do it two-way
+    for (const x of want[a][b]) for (const y of want[b][c]) for (const z of want[c][a]) {
+      if (!salOk(salOf(x), salOf(z)) || !salOk(salOf(y), salOf(x)) || !salOk(salOf(z), salOf(y))) continue;
+      const legs = [{ team: a, gets: x, from: b, sends: z }, { team: b, gets: y, from: c, sends: x }, { team: c, gets: z, from: a, sends: y }];
+      legs.forEach(l => { l.net = tradeValue(l.gets.p) - tradeValue(l.sends.p); });
+      res.push({ legs, fresh, fit: Math.min(x.match, y.match, z.match), spread: Math.max(...legs.map(l => l.net)) - Math.min(...legs.map(l => l.net)) });
+    } }
+  res.sort((p, q) => q.fit - p.fit || p.spread - q.spread);
+  const nT = {}, usedP = new Set(), out = [];
+  res.forEach(r => {   // up to 3 per team, each player once
+    if (r.legs.some(l => (nT[l.team] || 0) >= RING.perTeam || usedP.has(l.gets.p.pid))) return;
+    r.legs.forEach(l => { nT[l.team] = (nT[l.team] || 0) + 1; usedP.add(l.gets.p.pid); });
+    const loser = r.legs.reduce((u, l) => l.net < u.net ? l : u);   // picks flow from the teams that gain clearly to the one that gives up the most
+    r.picks = r.legs.filter(l => l !== loser && l.net >= TRADE_PICKS[0][0]).map(l => ({ from: l.team, to: loser.team, what: TRADE_PICKS.find(q => l.net < q[0])[1], net: l.net }));
+    out.push(r); });
+  return out;
+}
+function ringBlock(rings, sel) {
+  const nm = p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`;
+  const gr = p => p.grade && p.grade !== 'N/A' ? `${gradePill(p.grade)} <span class="muted small">${p.grade_pct != null ? ordn(p.grade_pct) : ''}</span>` : '<span class="muted small">no grade</span>';
+  const R = sel ? rings.filter(r => r.legs.some(l => l.team === sel)) : rings;
+  return `<section class="trade-team"><h3>Three-team ideas (${R.length})</h3>
+    <p class="muted small">Each team gets a player on its own <a href="#season">who could help</a> list from one partner and sends a player the third team wants; salaries match for every team, and at least one of the three pairs couldn't do it as a two-way deal (neither wants a player from the other). Ranked by the lowest of the three fits; up to ${RING.perTeam} per team, each player once. Picks: a team that gains ${TRADE_PICKS[0][0]}+ on value (same scale as below) sends a pick to the team that gives up the most.</p>
+    ${R.length ? `<ul class="small trade-list">${R.map(r => `<li>${r.legs.map(l => `<b><a href="#season/${l.team}"><span class="team-tag">${l.team}</span></a> gets</b> ${nm(l.gets.p)} ${gr(l.gets.p)} <span class="muted">${money(salOf(l.gets))}, ${Math.round(l.gets.match)}% fit, from ${l.from}; sends ${esc(l.sends.p.name)} (${money(salOf(l.sends))}) · value ${l.net >= 0 ? '+' : ''}${l.net.toFixed(0)}</span>`).join('<br>')}
+      <br>${r.picks.length ? r.picks.map(k => `<span class="pill sv-mid">Pick: <b>${k.from}</b> sends ${esc(k.what)} → <b>${k.to}</b></span>`).join(' ') : '<span class="muted">Even on value (no team gains 10+): no picks.</span>'}</li>`).join('')}</ul>` : '<p class="muted small">None right now.</p>'}</section>`;
+}
 const allFits = Z => { const F = {}; Z.teams.filter(o => o.games).forEach(o => { F[o.team] = fitCandidates(Z, o); });
   SUITORS = {}; Object.values(F).forEach(f => f && new Set(f.C.filter(x => !x.hist).map(x => x.p.pid)).forEach(pid => { SUITORS[pid] = (SUITORS[pid] || 0) + 1; }));
   return F; };
@@ -2729,8 +2776,9 @@ async function renderTrades(sel) {
   const F = allFits(Z);
   const teams = [...Z.teams].filter(o => o.games && (!sel || o.team === sel)).sort((a, b) => a.team_name.localeCompare(b.team_name));
   view.innerHTML = `<h2>${seasonLabel(Z.season)} Trade Options</h2>
-    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward an average player's by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700), minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, plus demand (up to +10 for how many best-complement lists he is in, on a log scale, and +2 for each team beyond the first that wants him, up to +6), and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Contenders</b> (a .620 win percentage or better over 15+ games, a real top team right now) don't trade players grading B or better, so those are left off both lists. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
+    <p class="lede">For each team: its <b>trade options</b> (its players on other teams' <a href="#season">who could help</a> lists, with each team's match) and its <b>plausible trades</b> (both teams want a player of the other's, and it works on salary: the bigger side within 125% of the smaller plus $250K, with up to two end-of-bench players, under 12 min/g on $15M or less, added as filler when needed). When one side gets clearly more value (this season's grade percentile, pulled toward his track record by how few minutes it rests on (about a quarter weight at 140 minutes, two thirds at 700); the track record is his preseason projection (the last two seasons' BPM) as a percentile, itself pulled toward an average player's when it rests on few minutes, and for players 23 or younger it can only help, minus 10 for a washed-up flag and 20 for should-be-out-of-the-league, plus 5 for 25 or younger and minus 5 for 34 or older, plus demand (up to +10 for how many best-complement lists he is in, on a log scale, and +2 for each team beyond the first that wants him, up to +6), and plus or minus a little for a team-friendly or overpaid contract; the best player counts fully, others a quarter), that side sends picks to the other (shown in the receiving team's line and as "Pick: X sends ... → Y"): a gap of 10-20 a second-round pick, 20-30 two seconds, 30-45 a protected first, 45-60 a first, 60+ a first and a second. <b>Contenders</b> (a .620 win percentage or better over 15+ games, a real top team right now) don't trade players grading B or better, so those are left off both lists. <b>Best-complement lists</b> = how many players this season have him among their best fits (<a href="#demand">Most wanted</a>).</p>
     <div class="toolbar"><label class="small">Team <select id="trade-team"><option value="">All teams</option>${[...Z.teams].sort((a, b) => a.team_name.localeCompare(b.team_name)).map(o => `<option value="${o.team}"${o.team === sel ? ' selected' : ''}>${esc(o.team_name)}</option>`).join('')}</select></label></div>
+    ${ringBlock(threeTeams(Z, F), sel)}
     ${teams.map(t => tradeBlock(Z, t, F)).join('')}`;
   $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
 }
