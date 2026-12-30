@@ -2637,7 +2637,7 @@ async function demandData() { if (!DEMAND) { try { DEMAND = await getJSON('data/
 const demandOf = pid => { const d = DEMAND && DEMAND.players.find(x => x.pid === pid); return d ? d.n : 0; };
 const TRADE_PICKS = [[10, null], [20, 'a second-round pick'], [30, 'two second-round picks'], [45, 'a protected first-round pick (top-10 protected)'],
   [60, 'a first-round pick'], [Infinity, 'a first-round pick and a second-round pick']];
-const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5 };
+const TV = { prior: 40, k: 400, washed: 10, out: 20, young: 25, old: 34, age: 5, cheap: 3e6, repl: 30 };
 function tradeValue(p) {   // what a team gives up or gets, on this season's form
   // grade percentile shrunk toward an average player (40th) by minutes: ~140 min counts about a quarter, ~700 about two thirds
   const m = (p.games || 0) * (p.mpg || 0), w = m / (m + TV.k);
@@ -2647,7 +2647,9 @@ function tradeValue(p) {   // what a team gives up or gets, on this season's for
   if (fl.includes('out')) v -= TV.out;
   const age = r && r.age; if (age != null) v += age <= TV.young ? TV.age : age >= TV.old ? -TV.age : 0;
   v += tradeDemand(p.pid).bonus;   // in demand: best-complement lists and how many teams want him
-  return v + (c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0);   // plus a bit for a team-friendly contract, minus for an overpaid one
+  v += c ? 0.5 * Math.max(-20, Math.min(20, c.total_diff || 0)) : 0;   // plus a bit for a team-friendly contract, minus for an overpaid one
+  // a cheap expiring deal (a minimum, a post-buyout signing) can just be waived: he is never worth less than a freely available player, so moving him isn't a salary dump anyone pays for
+  return c && c.salary <= TV.cheap && (c.years_left ?? 9) <= 1 ? Math.max(TV.repl, v) : v;
 }
 const TRACK = { min: 500, k: 600 };   // track record: the preseason projection (last two seasons' BPM, plus development), as a percentile of 500+ minute players
 let BPM_SORTED = null;
