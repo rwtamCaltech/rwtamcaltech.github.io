@@ -365,3 +365,10 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 .trade-team { margin: 18px 0 26px; padding-top: 6px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
 .trade-list li { margin-bottom: 8px; }
 .shop-idea { margin: 4px 0 6px 14px; padding-left: 8px; border-left: 2px solid var(--line, rgba(127,127,127,.25)); }
+/* the draft tables' extra frozen columns (Age, Pos, Info; set by freezeCols) */
+.draft-table td.frz, .draft-table th.frz { position: sticky; z-index: 1; background-color: var(--surface); }
+.draft-table thead th.frz { z-index: 3; background-color: var(--surface-2, var(--surface)); }
+.draft-table .frz-last { box-shadow: 1px 0 0 var(--line); }
+@media (max-width: 760px) { .draft-table td.frz, .draft-table th.frz { position: static; } .draft-table .frz-last { box-shadow: none; } }
+.role-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0; }
+.role-dl dt { font-weight: 650; } .role-dl dd { margin: 0; }
