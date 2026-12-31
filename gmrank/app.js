@@ -2009,7 +2009,7 @@ async function renderLiveDraft(view, I, year) {
     <h3>Skills</h3>
     <div class="table-wrap draft-wrap"><table class="draft-table"><thead><tr><th class="num">Rank</th><th>Name</th><th>Pos</th>${skills.map(k => `<th class="num">${esc(k)}</th>`).join('')}</tr></thead><tbody>
       ${R.map(r => `<tr data-q="${q(r)}">${id(r)}<td>${esc(r.Pos || '')}</td>${skills.map(k => `<td class="num" style="${sc[k](r[k])}">${dnum(r[k], 2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="small muted">Red → white → green within the class. International prospects have no play-by-play, so Vert, PaintUse, Handles and Jumper are blank for them.</p>`;
+    <p class="small muted">Red → white → green within the class. International prospects have no play-by-play, so Vert, PaintUse and Handles are blank for them; their Jumper comes from three-point and free-throw percentages.</p>`;
   sortableTables(view, '.draft-table');
   view.querySelector('#draft-filter').addEventListener('input', e => { const v = e.target.value.trim().toLowerCase(); view.querySelectorAll('.draft-table tbody tr').forEach(tr => { tr.hidden = v && !(tr.dataset.q || '').includes(v); }); });
 }
