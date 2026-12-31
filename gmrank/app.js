@@ -2218,10 +2218,16 @@ function modelExplainer(M) {
 function tagPills(tags, cls) { return (tags || []).map(t => `<span class="d-tag ${cls}">${esc(t)}</span>`).join(', '); }
 function skillRow(r, D, I) {
   const keys = ['OffEff', 'DefEff', ...I.skills, 'HgtC', 'Uniq'].filter(k => D.rows.some(q => q[k] != null));
-  return `<h3>Skills</h3><div class="table-wrap"><table class="draft-table"><thead><tr>${keys.map(k => `<th class="num">${esc(k)}</th>`).join('')}</tr></thead><tbody>
-    <tr>${keys.map(k => `<td class="num" style="${colScale(D.rows, k)(r[k])}">${dnum(r[k], 2)}</td>`).join('')}</tr>
-    ${r.pct ? `<tr class="small muted">${keys.map(k => `<td class="num">${r.pct[k] != null ? ordinal(Math.round(r.pct[k] * 100)) : ''}</td>`).join('')}</tr>` : ''}</tbody></table></div>
-    <p class="small muted">Colored red → white → green within his ${D.year} class, as on the board; second row = his percentile in the class.</p>`;
+  const prior = (r.prior || []).filter(q => q.skills), lab = !!prior.length;
+  const pLab = q => `${esc(q.league)}, ${esc(q.team || '')} ${q.season - 1}-${String(q.season).slice(2)}`;
+  const pctRow = (pc, l) => pc ? `<tr class="small muted">${l}${keys.map(k => `<td class="num">${pc[k] != null ? ordinal(Math.round(pc[k] * 100)) : ''}</td>`).join('')}</tr>` : '';
+  return `<h3>Skills</h3><div class="table-wrap"><table class="draft-table"><thead><tr>${lab ? '<th>Line</th>' : ''}${keys.map(k => `<th class="num">${esc(k)}</th>`).join('')}</tr></thead><tbody>
+    <tr>${lab ? '<td>This season</td>' : ''}${keys.map(k => `<td class="num" style="${colScale(D.rows, k)(r[k])}">${dnum(r[k], 2)}</td>`).join('')}</tr>
+    ${pctRow(r.pct, lab ? '<td></td>' : '')}
+    ${prior.map(q => `<tr>${`<td>Last season<br><span class="small muted">${pLab(q)}</span></td>`}${keys.map(k => `<td class="num" style="${q.skills[k] != null ? colScale(D.rows, k)(q.skills[k]) : ''}">${q.skills[k] != null ? dnum(q.skills[k], 2) : ''}</td>`).join('')}</tr>${pctRow(q.pct, '<td></td>')}`).join('')}</tbody></table></div>
+    <p class="small muted">Colored red → white → green within his ${D.year} class, as on the board; the row under each line = its percentile in the class.${lab ? ` Last season's line is graded by the same engine and placed on this class's scale, for comparison only (the board uses this season's).` : ''}</p>
+    ${prior.map(q => `<p class="small"><b>Last season (${pLab(q)}):</b> strengths: ${q.strengths.length ? q.strengths.map(esc).join(', ') : '<span class="muted">none in the class\'s top quarter</span>'} · weaknesses: ${q.weaknesses.length ? q.weaknesses.map(esc).join(', ') : '<span class="muted">none in the class\'s bottom quarter</span>'}${q.Pos ? ` · graded as ${esc(q.Pos)}` : ''}</p>
+      <p class="small"><b>Pros (last season):</b> ${q.tag_pos.length ? tagPills(q.tag_pos, 'good') : '<span class="muted">none</span>'} · <b>Cons:</b> ${q.tag_neg.length ? tagPills(q.tag_neg, 'bad') : '<span class="muted">none</span>'}</p>`).join('')}`;
 }
 function draftProfileBlock(r, year, I, D) {
   if (!r) return '';
