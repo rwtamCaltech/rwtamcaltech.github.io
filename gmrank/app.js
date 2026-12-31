@@ -1857,6 +1857,32 @@ function freezeCols(t, n) {
     c.classList.add('frz'); c.style.left = lefts[i] + 'px'; c.classList.toggle('frz-last', i === n - 1);
   }));
 }
+// birth country from 'Birth City' ("Tampa, FL" -> United States, "Vodice, Croatia" -> Croatia, "France")
+const US_ST = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR'.split(' '));
+function birthCountry(b) {
+  if (!b) return null;
+  if (/democratic republic/i.test(b)) return 'DR Congo';
+  const last = b.split(',').pop().trim();
+  return US_ST.has(last) ? 'United States' : last || null;
+}
+
+// the class by birth country, most to least, each country's players behind a toggle (in class-rank order)
+function birthplaces(R) {
+  const by = {};
+  for (const r of R) {
+    const c = birthCountry(r['Birth City']) || 'Unknown';
+    (by[c] = by[c] || []).push(r);
+  }
+  const known = R.filter(r => birthCountry(r['Birth City'])).length;
+  if (!known) return '';
+  const cs = Object.entries(by).sort((a, b) => (a[0] === 'Unknown') - (b[0] === 'Unknown') || b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const us = (by['United States'] || []).length;
+  return `<h3>Where the class was born</h3>
+    <p class="small muted">${R.length} prospects: ${us} born in the United States, ${known - us} abroad${by.Unknown ? `, ${by.Unknown.length} unknown` : ''}. From each player's birthplace (college players born abroad count under their country). Click a country to list its players.</p>
+    <div class="card" style="padding:8px 14px">${cs.map(([c, rs]) => `<details class="birth-country"><summary><b>${esc(c)}</b> <span class="muted">${rs.length} (${Math.round(rs.length / R.length * 100)}%)</span></summary>
+      <ul class="small" style="margin:4px 0 8px">${rs.map(r => `<li>${r.pred && r.pred.class_rank ? `<span class="muted">#${r.pred.class_rank}</span> ` : ''}<a href="#prospect/${r._y}/${r._i}">${esc(r.name)}</a> <span class="muted">· ${esc(r.school || '')}${r['Birth City'] ? ` · ${esc(r['Birth City'])}` : ''}</span></li>`).join('')}</ul></details>`).join('')}</div>`;
+}
+
 async function renderDrafts(year, sub) {
   const view = $('#view');
   const I = await getJSON('data/drafts/index.json');
@@ -1946,7 +1972,8 @@ async function renderDrafts(year, sub) {
       ${R.map((r, i) => `<tr data-q="${esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '') + ' ' + (r.role ? r.role.overall + ' ' + (r.role.body || '') : '')).toLowerCase())}">${idCells2(r, i)}${projKeys.map(k => `<td class="num">${dnum(r[k], 2)}</td>`).join('')}${ratioKeys.map(k => `<td class="num ${r.style.ratios && r.style.ratios[k] ? 'd-fill-' + r.style.ratios[k] : ''}">${dnum(r[k], 3)}</td>`).join('')}${textKeys.map(k => `<td class="nowrap small">${esc(r[k] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
     ${R.some(r => r.tags.length) ? `<h3>Archetype tags</h3>
     <div class="table-wrap draft-wrap"><table class="draft-table" data-t="tags"><thead><tr>${idHead2}<th>Tags</th></tr></thead><tbody>
-      ${R.map((r, i) => `<tr data-q="${esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '') + ' ' + r.tags.join(' ')).toLowerCase())}">${idCells2(r, i)}<td>${tagPills(r.tag_pos, 'good')}${(r.tag_pos || []).length && (r.tag_neg || []).length ? ', ' : ''}${tagPills(r.tag_neg, 'bad')}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      ${R.map((r, i) => `<tr data-q="${esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '') + ' ' + r.tags.join(' ')).toLowerCase())}">${idCells2(r, i)}<td>${tagPills(r.tag_pos, 'good')}${(r.tag_pos || []).length && (r.tag_neg || []).length ? ', ' : ''}${tagPills(r.tag_neg, 'bad')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${mode === 'one' ? birthplaces(R) : ''}`;
   sortableTables(view, '.draft-table');
   bindDraftRules(view);
   // the comparison columns (rerank model, hybrid, Value set) are hidden unless asked for: Class rank leads
@@ -2009,7 +2036,7 @@ async function renderLiveDraft(view, I, year) {
     <h3>Skills</h3>
     <div class="table-wrap draft-wrap"><table class="draft-table"><thead><tr><th class="num">Rank</th><th>Name</th><th>Pos</th>${skills.map(k => `<th class="num">${esc(k)}</th>`).join('')}</tr></thead><tbody>
       ${R.map(r => `<tr data-q="${q(r)}">${id(r)}<td>${esc(r.Pos || '')}</td>${skills.map(k => `<td class="num" style="${sc[k](r[k])}">${dnum(r[k], 2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="small muted">Red → white → green within the class. International prospects have no play-by-play, so Vert, PaintUse and Handles are blank for them; their Jumper comes from three-point and free-throw percentages.</p>`;
+    <p class="small muted">Red → white → green within the class. International prospects have no dunk data, so Vert is blank for them. EuroLeague and EuroCup players get PaintUse (rim rate) and Handles (assisted rate) from the league's shot charts; other internationals have those blank, and their Jumper comes from three-point and free-throw percentages.</p>`;
   sortableTables(view, '.draft-table');
   view.querySelector('#draft-filter').addEventListener('input', e => { const v = e.target.value.trim().toLowerCase(); view.querySelectorAll('.draft-table tbody tr').forEach(tr => { tr.hidden = v && !(tr.dataset.q || '').includes(v); }); });
 }
