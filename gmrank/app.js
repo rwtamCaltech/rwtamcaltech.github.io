@@ -1838,12 +1838,12 @@ const roleText = o => !o ? '' : [`Offense: ${o.off}${o.why_off.length ? ` (${o.w
   o.body ? `Body: ${o.body}${o.bmi ? `, BMI ${o.bmi}` : ''}${o.body_est ? ' (weight estimated from height)' : ''}` : '', ...o.notes.map(n => `• ${n}`)].filter(Boolean).join('\n');
 const roleTip = r => r.role ? ` title="${esc(roleText(r.role))}"` : '';
 const BODY_ABBR = { ectomorph: 'ecto', mesomorph: 'meso', endomorph: 'endo' };
-const roleCells = r => r.role ? `<td class="nowrap small"${roleTip(r)}>${esc(r.role.overall)}${r.role.notes.some(n => n.startsWith('cross')) ? ' <span class="muted">⇄</span>' : ''}${r.role.notes.some(n => n.startsWith('raw')) ? ' <span class="pill BAD">raw</span>' : ''}</td><td class="small"${r.role.body_est ? ' title="needs a real weight (RealGM bio); the listed one is estimated from height"' : ''}>${r.role.body ? BODY_ABBR[r.role.body] : r.role.body_est ? '?' : '–'}</td>` : '<td></td><td></td>';
+const roleCells = r => r.role ? `<td class="nowrap small"${roleTip(r)}>${esc(r.role.overall.replace(' · hide on D', ''))}${r.role.notes.some(n => n.startsWith('cross')) ? ' <span class="muted">⇄</span>' : ''}${r.role.def === 'hidden' ? ' <span class="pill VERY_BAD">hide on D</span>' : ''}${r.role.notes.some(n => n.startsWith('raw')) ? ' <span class="pill BAD">raw</span>' : ''}</td><td class="small"${r.role.body_est ? ' title="needs a real weight (RealGM bio); the listed one is estimated from height"' : ''}>${r.role.body ? BODY_ABBR[r.role.body] : r.role.body_est ? '?' : '–'}</td>` : '<td></td><td></td>';
 function roleBlock(r) {
   const o = r.role; if (!o) return '';
   return `<h3>Position</h3><div class="card" style="padding:10px 14px;margin-bottom:14px"><p><b>${esc(o.overall)}</b>${o.body ? ` · ${esc(o.body)}${o.bmi ? ` <span class="muted small">(BMI ${o.bmi})</span>` : ''}` : o.body_est ? ' · <span class="muted small">body type unknown until RealGM gives his weight (the listed weight is estimated from height)</span>' : ''}</p>
     <dl class="role-dl"><dt>Offense</dt><dd><b>${esc(o.off)}</b>${o.why_off.length ? ` <span class="small muted">${esc(o.why_off.join('; '))}</span>` : ''}</dd>
-    <dt>Defense</dt><dd><b>${esc(o.def)}</b>${o.why_def.length ? ` <span class="small muted">${esc(o.why_def.join('; '))}</span>` : ''}</dd>
+    <dt>Defense</dt><dd>${o.def === 'hidden' ? '<span class="pill VERY_BAD">hide on defense</span>' : `<b>${esc(o.def)}</b>`}${o.why_def.length ? ` <span class="small muted">${esc(o.why_def.join('; '))}</span>` : ''}</dd>
     ${o.notes.length ? `<dt>Notes</dt><dd class="small">${o.notes.map(esc).join('<br>')}</dd>` : ''}</dl>
     <p class="small muted">From his height, build and the skills heatmap (class percentiles: green 60th+, excellent 80th+, red 35th or lower): shooting = Jumper/Gravity, ball skills and horizontal athleticism = Handles (unassisted makes), passing = Vision, vertical = Vert, slashing = PaintUse, toughness = Tough, boards = OBoard/DBoard, fouling = StayInCt.</p></div>`;
 }
