@@ -1996,7 +1996,7 @@ async function renderDrafts(year, sub) {
   </dl></details>`;
   const has = k => R.some(r => r[k] != null);
   const hasRole = has('role');
-  const nameCell = (r, i) => `<td class="name-cell"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}>${esc(r.name)}</a></td>`;
+  const nameCell = (r, i) => `<td class="name-cell"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}>${esc(r.name)}</a></td>`;
   // first column: the model's class rank (the sheet's own # is not shown)
   const rankCell = r => r.pred && r.pred.class_rank ? `<td class="num rank" data-v="${r.pred.class_rank}">${r.pred.class_rank}<span class="muted small">/${r.pred.class_of}</span></td>` : '<td class="num rank" data-v="9999"><span class="muted">–</span></td>';
   const idHead = `<th class="num" title="Predicted VORP rank in his draft class (main board), with scout adjustments">Class rank</th><th>Name</th>${multi ? '<th class="num">Draft</th>' : ''}${mode === 'other' ? '<th class="num" title="The board he was on next (main section), if any">Next board</th>' : ''}${mode === 'noncollege' ? '<th title="Where he played before the draft (no college stats)">Background</th>' : ''}`;
@@ -3202,4 +3202,22 @@ async function route() {
   $('#updated').textContent = `Updated ${built.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })} · season ${seasonLabel(S.current_season)} · refreshed monthly`;
   addEventListener('hashchange', route);
   route();
+})();
+
+// hover a prospect's name on a draft board: his headshot (ESPN / league photo, linked) in a small popup beside the cursor
+(() => {
+  let pop = null;
+  const hide = () => { if (pop) pop.style.display = 'none'; };
+  document.addEventListener('mouseover', e => {
+    const a = e.target.closest && e.target.closest('a[data-photo]');
+    if (!a) return;
+    if (!pop) { pop = document.createElement('img'); pop.className = 'photo-pop'; pop.referrerPolicy = 'no-referrer'; pop.alt = ''; pop.onerror = hide; document.body.appendChild(pop); }
+    if (pop.src !== a.dataset.photo) pop.src = a.dataset.photo;
+    const b = a.getBoundingClientRect();
+    pop.style.left = `${Math.min(window.innerWidth - 110, b.right + 10) + window.scrollX}px`;
+    pop.style.top = `${Math.max(4, b.top - 30) + window.scrollY}px`;
+    pop.style.display = 'block';
+  });
+  document.addEventListener('mouseout', e => { if (e.target.closest && e.target.closest('a[data-photo]')) hide(); });
+  window.addEventListener('hashchange', hide);
 })();

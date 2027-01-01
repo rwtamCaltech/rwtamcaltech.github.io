@@ -373,3 +373,4 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 @media (max-width: 760px) { .draft-table td.frz, .draft-table th.frz { position: static; } .draft-table .frz-last { box-shadow: none; } }
 .role-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0; }
 .role-dl dt { font-weight: 650; } .role-dl dd { margin: 0; }
+.photo-pop { position: absolute; z-index: 50; width: 96px; height: 96px; object-fit: cover; object-position: top; border-radius: 10px; background: var(--card, #eee); box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; display: none; }
