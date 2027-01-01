@@ -1941,28 +1941,51 @@ function freezeCols(t, n) {
 }
 // birth country from 'Birth City' ("Tampa, FL" -> United States, "Vodice, Croatia" -> Croatia, "France")
 const US_ST = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR'.split(' '));
+const PROV = Object.assign({}, ...'ON QC BC AB MB SK NS NB NL PE'.split(' ').map(k => ({ [k]: 'Canada' })), ...'QLD NSW VIC TAS NT ACT'.split(' ').map(k => ({ [k]: 'Australia' })));
+const BARE_CITY = { Bamako: 'Mali', Belgrade: 'Serbia', 'Valencia Basket': 'Spain' };   // 2026 board birthplaces with no country and no Wikipedia page
 function birthCountry(b) {
   if (!b) return null;
   if (/democratic republic/i.test(b)) return 'DR Congo';
+  const st = b.match(/\(([A-Z]{2,3})\)\s*$/);   // 2026 board: "Atlanta (GA)", "Toronto (ON)", "Sunshine Coast (QLD)"
+  if (st && US_ST.has(st[1])) return 'United States';
+  if (st && PROV[st[1]]) return PROV[st[1]];
+  if (BARE_CITY[b.trim()]) return BARE_CITY[b.trim()];
   const last = b.split(',').pop().trim();
   return US_ST.has(last) ? 'United States' : last || null;
+}
+// his country: the birthplace's; a bare city with no country ("Lagos") takes his Wikipedia nationality instead
+function rowCountry(r) {
+  const b = birthCountry(r['Birth City']), n = r.nations || [];
+  if (b && n.length && !/[,(]/.test(r['Birth City']) && !n.includes(b)) return n.find(c => c !== 'United States') || n[0];
+  return b;
+}
+// other countries he represents (Wikipedia nationality categories), beyond his birth country (Cadeau: Sweden)
+const alsoNations = r => (r.nations || []).filter(c => c !== rowCountry(r));
+// international prospect (no college) vs. a college player born abroad or with another nationality
+function natClass(r) {
+  if (!r.college && (r.intl || r.pro)) return 'nat-intl';   // no college stats (the 2026 sheet marks foreign-born college players intl too)
+  const c = rowCountry(r);
+  return r.college && (r.intl || (c && c !== 'United States') || alsoNations(r).length) ? 'nat-col' : '';
 }
 
 // the class by birth country, most to least, each country's players behind a toggle (in class-rank order)
 function birthplaces(R) {
   const by = {};
   for (const r of R) {
-    const c = birthCountry(r['Birth City']) || 'Unknown';
+    const c = rowCountry(r) || 'Unknown';
     (by[c] = by[c] || []).push(r);
   }
-  const known = R.filter(r => birthCountry(r['Birth City'])).length;
+  const also = {};
+  for (const r of R) for (const c of alsoNations(r)) (also[c] = also[c] || []).push(r);
+  for (const [c, rs] of Object.entries(also)) by[c] = (by[c] || []).concat(rs.map(r => Object.assign(Object.create(r), { _also: c })));
+  const known = R.filter(r => rowCountry(r)).length, nAlso = Object.values(also).reduce((a, x) => a + x.length, 0);
   if (!known) return '';
   const cs = Object.entries(by).sort((a, b) => (a[0] === 'Unknown') - (b[0] === 'Unknown') || b[1].length - a[1].length || a[0].localeCompare(b[0]));
   const us = (by['United States'] || []).length;
   return `<h3>Where the class is from</h3>
-    <p class="small muted">${R.length} prospects: ${us} from the United States, ${known - us} from abroad${by.Unknown ? `, ${by.Unknown.length} unknown` : ''}. From each player's birthplace where the data has it (RealGM / the EuroLeague's birth country; for French-league players with no birthplace on file, the league's listed nationality, marked), otherwise his hometown as Barttorvik lists it, so a few college players count where they grew up (Bidunga: DR Congo). Click a country to list its players.</p>
+    <p class="small muted">${R.length} prospects: ${us} from the United States, ${known - us} from abroad${by.Unknown ? `, ${by.Unknown.length} unknown` : ''}. From each player's birthplace where the data has it (RealGM / the EuroLeague's birth country; for French-league players with no birthplace on file, the league's listed nationality, marked), otherwise his hometown as Barttorvik lists it, so a few college players count where they grew up (Bidunga: DR Congo). ${nAlso ? ` Players who also represent another country (their English Wikipedia nationality, e.g. a national-team call-up) are listed there too, marked <i>also</i> (${nAlso}), so those counts overlap.` : ''} Click a country to list its players.</p>
     <div class="card" style="padding:8px 14px">${cs.map(([c, rs]) => `<details class="birth-country"><summary><b>${esc(c)}</b> <span class="muted">${rs.length} (${Math.round(rs.length / R.length * 100)}%)</span></summary>
-      <ul class="small" style="margin:4px 0 8px">${rs.map(r => `<li>${r.pred && r.pred.class_rank ? `<span class="muted">#${r.pred.class_rank}</span> ` : ''}<a href="#prospect/${r._y}/${r._i}">${esc(r.name)}</a> <span class="muted">· ${esc(r.school || '')}${r['Birth City'] ? ` · ${esc(r['Birth City'])}${r.from_nationality ? ' (nationality)' : ''}` : ''}</span></li>`).join('')}</ul></details>`).join('')}</div>`;
+      <ul class="small" style="margin:4px 0 8px">${rs.map(r => `<li>${r.pred && r.pred.class_rank ? `<span class="muted">#${r.pred.class_rank}</span> ` : ''}<a href="#prospect/${r._y}/${r._i}">${esc(r.name)}</a>${r._also ? ' <span class="pill OK">also</span>' : ''} <span class="muted">· ${esc(r.school || '')}${r['Birth City'] ? ` · ${r._also ? 'born ' : ''}${esc(r['Birth City'])}${r.from_nationality ? ' (nationality)' : ''}` : ''}${(r.nations || []).length ? ` · nationality ${esc(r.nations.join(', '))} (Wikipedia)` : ''}</span></li>`).join('')}</ul></details>`).join('')}</div>`;
 }
 
 async function renderDrafts(year, sub) {
@@ -1996,7 +2019,7 @@ async function renderDrafts(year, sub) {
   </dl></details>`;
   const has = k => R.some(r => r[k] != null);
   const hasRole = has('role');
-  const nameCell = (r, i) => `<td class="name-cell"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}>${esc(r.name)}</a></td>`;
+  const nameCell = (r, i) => `<td class="name-cell ${natClass(r)}"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}>${esc(r.name)}</a></td>`;
   // first column: the model's class rank (the sheet's own # is not shown)
   const rankCell = r => r.pred && r.pred.class_rank ? `<td class="num rank" data-v="${r.pred.class_rank}">${r.pred.class_rank}<span class="muted small">/${r.pred.class_of}</span></td>` : '<td class="num rank" data-v="9999"><span class="muted">–</span></td>';
   const idHead = `<th class="num" title="Predicted VORP rank in his draft class (main board), with scout adjustments">Class rank</th><th>Name</th>${multi ? '<th class="num">Draft</th>' : ''}${mode === 'other' ? '<th class="num" title="The board he was on next (main section), if any">Next board</th>' : ''}${mode === 'noncollege' ? '<th title="Where he played before the draft (no college stats)">Background</th>' : ''}`;
@@ -2035,6 +2058,7 @@ async function renderDrafts(year, sub) {
     ${mode === 'noncollege' ? '<p class="small">Every main-board prospect without college stats: internationals (RealGM pro stats), G League Ignite, Overtime Elite, prep and others, across all drafts. <b>Class rank</b> is still his rank within his own draft class (past classes out-of-fold); sort by <b>All-class pct</b> to compare across drafts.</p>' : ''}
     ${mode === 'other' ? '<p class="small">Players who declared for that draft and withdrew (the block at the end of each sheet tab, ranked out of order). They keep their stats from that season; <b>Next board</b> is the later draft whose main board he is on. Late additions who were drafted that year stay on the main board.</p>' : ''}
     <p class="small muted"><b>NBA so far</b> reads minutes per game / BPM / total VORP over his NBA seasons since the draft (e.g. 33.5 / +1.4 / 2 = 33.5 min a game, +1.4 box plus-minus, 2.0 VORP in total). <b>Model min/g</b> and <b>Model VORP/yr</b> are our model's predictions for his first ${M ? M.years_out : 4} seasons. Boards are in order of the model's class rank (#1 first). Click any column header to sort; click again to reverse.</p>
+    <p class="small muted nat-legend"><span class="nat-key nat-intl"></span> international prospect &nbsp; <span class="nat-key nat-col"></span> college player born abroad or with another nationality${mode === 'one' ? ' (see <a href="javascript:void 0" onclick="document.querySelector(\'.birth-country\')?.scrollIntoView({behavior:\'smooth\'})">where the class is from</a>)' : ''}</p>
     <div class="table-wrap draft-wrap"><table class="draft-table" data-t="board"><thead><tr>${idHead}<th class="num">Age</th><th class="num">Score</th><th>Pos</th>${hasRole ? '<th title="Positional role from his size and skills heatmap: offense, then who he defends when different (hover a name or this cell for the reasoning)">Role</th><th title="Body type from height and weight (BMI: 23.0 or under ectomorph, 24.6+ endomorph); ? = no real weight yet">Body</th>' : ''}<th>Info</th><th class="num">Pick</th><th class="num" title="NBA career so far (all seasons after the draft): minutes per game / BPM (minutes-weighted) / total VORP">NBA so far<br><span class="small muted">min/g · BPM · VORP</span></th><th class="num" title="Our model: minutes per game over his first seasons">Model min/g</th><th class="num" title="Our model: VORP per season">Model VORP/yr</th><th class="num" data-cmp title="Rerank model: a second model trained on where prospects actually rerank in their class (retrained every build as reranks change); his predicted class rank">Rerank model</th><th class="num" data-cmp title="Hybrid: the average of his VORP-model, rerank-model and Value set class ranks, re-ranked within the class">Hybrid</th><th class="num" title="Actual: where he reranks in his class so far (minutes, BPM and usage since the draft; see Draft reranks), to compare with the pre-draft ranks beside it">Rerank</th><th class="num" title="Predicted VORP percentile over every draft class 2016-2026">All-class pct</th><th title="Our model's PRE-DRAFT projection: tier from his all-class predicted-VORP rank (in brackets: from his class rank, when different)">Model tier (pre-draft)</th><th title="What actually happened: the same tiers applied to his real first four NBA seasons (so far, for newer classes); hover for his career">Actual tier</th><th title="Offense or defense lean of his predicted impact (predicted OBPM vs DBPM)">Lean</th><th class="num" data-cmp title="Value set: the user's scouting principles (shooting touch, skill confluences, two-way play, bigs' range and rim protection, school, team context) as points on the model's VORP per season; rank in class. Hand-set rules, not validated: hover a cell for the rules that fired">Value set</th></tr></thead><tbody>
       ${R.map((r, i) => `<tr data-q="${esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '') + ' ' + (r.role ? r.role.overall + ' ' + (r.role.body || '') : '')).toLowerCase())}">${idCells(r, i)}<td class="num ${dCls(r.style.age)}">${dnum(r.Age, 1)}</td><td class="num">${dnum(r.Score, 2)}</td><td>${esc(r.Pos || '')}</td>${hasRole ? roleCells(r) : ''}
         <td class="nowrap ${dCls(r.style.info)}">${esc(r.Info || '')}</td><td class="num">${r.pick ? `${r.pick} <span class="muted small">${r.drafted_by}</span>` : '<span class="muted">–</span>'}</td>
@@ -2319,7 +2343,7 @@ function draftProfileBlock(r, year, I, D) {
     <div class="stat-tiles" style="margin-bottom:12px">
       <div class="tile"><div class="k">Class rank</div><div class="v ${dCls(st.rank)}">${r.pred && r.pred.class_rank ? `#${r.pred.class_rank}<span class="muted small"> of ${r.pred.class_of}</span>` : '–'}</div><div class="small muted">${r.pred && r.pred.provisional ? `rank by the sheet's Score (${dnum(r.Score, 2)}) in the live ${year} class until the model runs tonight` : `our model's rank in the ${year} class · sheet board #${r.rank ?? '–'}, score ${dnum(r.Score, 2)}`}${r.pick ? `<br>drafted #${r.pick} by ${r.drafted_by}` : year < new Date().getFullYear() || (year == new Date().getFullYear() && new Date().getMonth() > 5) ? '<br>undrafted' : ''}</div></div>
       ${r.rerank ? `<div class="tile"><div class="k">Rerank</div><div class="v">#${r.rerank.rerank}<span class="muted small"> of ${r.rerank.of}</span></div><div class="small muted">where he ranks in the ${year} class so far (<a href="#drafts/reranks/${year}">rerank</a>)${r.rerank.bust ? ' <span class="d-tag bad">bust</span>' : ''}${r.pred && r.pred.class_rank ? `<br>${r.rerank.rerank < r.pred.class_rank ? `${r.pred.class_rank - r.rerank.rerank} spot${r.pred.class_rank - r.rerank.rerank === 1 ? '' : 's'} better than our class rank` : r.rerank.rerank > r.pred.class_rank ? `${r.rerank.rerank - r.pred.class_rank} spot${r.rerank.rerank - r.pred.class_rank === 1 ? '' : 's'} worse than our class rank` : 'same as our class rank'}` : ''}</div></div>` : ''}
-      <div class="tile"><div class="k">Background</div><div class="small"><span class="${dCls(st.info)}">${esc(r.school || '–')}</span>${r.school_tier ? ` ${schoolPill(r.school_tier)}` : ''}${r.intl ? ' <span class="pill OK">INTERNATIONAL</span>' : ''}<br>${htFmt(r.height_in)}, ${r.weight ?? '–'} lb${r.weight_est ? ' (est. from height)' : ''} · ${esc(r.Pos || '')} · ${r.age_est ? 'age unknown (20.5 assumed for the grades)' : `age ${dnum(r.Age, 1)} at the draft`}${r['Birth City'] ? `<br>${r.from_nationality ? 'nationality' : 'born'} ${esc(r['Birth City'])}` : ''}</div></div>
+      <div class="tile"><div class="k">Background</div><div class="small"><span class="${dCls(st.info)}">${esc(r.school || '–')}</span>${r.school_tier ? ` ${schoolPill(r.school_tier)}` : ''}${r.intl ? ' <span class="pill OK">INTERNATIONAL</span>' : ''}<br>${htFmt(r.height_in)}, ${r.weight ?? '–'} lb${r.weight_est ? ' (est. from height)' : ''} · ${esc(r.Pos || '')} · ${r.age_est ? 'age unknown (20.5 assumed for the grades)' : `age ${dnum(r.Age, 1)} at the draft`}${r['Birth City'] ? `<br>${r.from_nationality ? 'nationality' : 'born'} ${esc(r['Birth City'])}` : ''}${(r.nations || []).length ? `<br>nationality: ${esc(r.nations.join(', '))} <span class="muted">(${r.wiki ? `<a href="https://en.wikipedia.org/wiki/${encodeURIComponent(r.wiki.replace(/ /g, '_'))}" target="_blank" rel="noopener">Wikipedia</a>` : 'Wikipedia'})</span>` : ''}</div></div>
       <div class="tile"><div class="k">Prospect strengths</div><div class="small">${(r.strengths || []).length ? r.strengths.map(esc).join(', ') : '<span class="muted">none in his class\'s top quarter</span>'}</div></div>
       <div class="tile"><div class="k">Prospect weaknesses</div><div class="small">${(r.weaknesses || []).length ? r.weaknesses.map(esc).join(', ') : '<span class="muted">none in his class\'s bottom quarter</span>'}</div></div>
       ${r.pred && !r.pred.provisional ? `<div class="tile"><div class="k">Our model</div><div class="v">${r.pred.mpg} min/g</div><div class="small muted">VORP ${sgn(r.pred.vorp_per, 2)} per season, first ${I && I.model ? I.model.years_out : 4} seasons${r.pred.oof ? ' (out-of-fold)' : ''}${r.pred.rr_rank ? `<br>rerank model: #${r.pred.rr_rank} of ${r.pred.rr_of} in his class` : ''}${r.pred.tall_playmaker ? `<br>includes ${sgn(r.pred.tall_playmaker, 2)} tall-playmaker calibration` : ''}${r.pred.low_volume ? `<br>includes ${sgn(r.pred.low_volume, 2)} low-volume-scorer calibration (under 10 pts in college)` : ''}${r.pred.scout ? `<br>scout-adjusted from ${sgn(r.pred.model_vorp_per, 2)}: ${esc(r.pred.scout.join(', '))}` : ''}</div></div>` : ''}

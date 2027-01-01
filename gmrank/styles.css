@@ -374,3 +374,7 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 .role-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0; }
 .role-dl dt { font-weight: 650; } .role-dl dd { margin: 0; }
 .photo-pop { position: absolute; z-index: 50; width: 96px; height: 96px; object-fit: cover; object-position: top; border-radius: 10px; background: var(--card, #eee); box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; display: none; }
+.draft-table td.name-cell.nat-intl { box-shadow: inset 4px 0 0 #3b82f6, 1px 0 0 var(--line); background: linear-gradient(rgba(59,130,246,.14), rgba(59,130,246,.14)), var(--surface); }
+.draft-table td.name-cell.nat-col { box-shadow: inset 4px 0 0 #f59e0b, 1px 0 0 var(--line); background: linear-gradient(rgba(245,158,11,.14), rgba(245,158,11,.14)), var(--surface); }
+.nat-key { display: inline-block; width: 14px; height: 10px; vertical-align: middle; }
+.nat-key.nat-intl { background: #3b82f6; } .nat-key.nat-col { background: #f59e0b; }
