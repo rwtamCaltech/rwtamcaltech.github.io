@@ -1445,9 +1445,10 @@ function draftMatches(t) {
   const TN = t._needs || { W: [], S: [], alpha: [] };
   TN.S.forEach(fm => FAM_SKILL[fm.k] && N.push({ lab: fm.label.toLowerCase(), kind: TN.alpha.includes(fm.k) ? 'Alpha cover' : 'Style', f: r => FAM_SKILL[fm.k](r.pct) }));
   TN.W.forEach(k => { const c = TEAM_CATS.find(c => c[4] === k); if (c && CAT_SKILL[k]) N.push({ lab: c[1].toLowerCase(), kind: 'Box score', f: r => CAT_SKILL[k](r.pct) }); });
-  if (!rows.length || !N.length) return '';
+  if (!rows.length || !N.length) return (t._draft = null, '');
   const M = rows.map(r => { const v = N.map(n => n.f(r) ?? 0); return { r, v, m: v.reduce((a, x) => a + x, 0) / N.length }; })
     .sort((a, b) => b.m - a.m || a.r.pred.class_rank - b.r.pred.class_rank).slice(0, 5);
+  t._draft = { N, M };
   const kinds = [...new Set(N.map(n => n.kind))];
   return `<h3>${DRAFT_NEXT_YEAR} draft prospects who fit the needs <span class="muted small">· <a href="#drafts/${DRAFT_NEXT_YEAR}">the board</a></span></h3>
     <p class="lede">The five best matches among the model's top ${DRAFT_POOL} of the ${DRAFT_NEXT_YEAR} class for this team's needs: ${kinds.map(k => `<b>${k.toLowerCase()}</b> (${N.filter(n => n.kind === k).map(n => esc(n.lab)).join(', ')})`).join('; ')}. Each need is read off the prospect's heatmap (class percentile) or his offense / defense position label (1 if it covers the spot); match = the average, closest first.</p>
@@ -1479,6 +1480,7 @@ function teamPosCoverage(t) {
     if (o.m < 24) need.push(`<b>a ${SLOTS[i]} on offense</b> <span class="muted small">(only ${o.m.toFixed(0)} min/game from players who play there)</span>`);
     else if (o.q != null && o.q < 45) need.push(`<b>better offense at ${SLOTS[i]}</b> <span class="muted small">(the ones playing there grade ${Math.round(o.q)})</span>`);
     return `<tr><td><b>${SLOTS[i]}</b></td><td class="num">${o.m.toFixed(0)}</td><td>${qPill(o.q)}</td><td class="small">${who(z.o)}</td><td class="num">${d.m.toFixed(0)}</td><td>${qPill(d.q)}</td><td class="small">${who(z.d)}</td></tr>`; });
+  t._cov = S.map(z => ({ o: agg(z.o), d: agg(z.d) })); t._needTxt = need; t._hidden = hid;
   const hm = hid.reduce((a, p) => a + p.mpg, 0);
   return `<h3>Positional coverage</h3>
     <p class="lede">Each rotation player's (10+ min/game) offensive and defensive positions, from his height, build and style percentiles (the draft board's position rules; hover a name for his label, or see his player page). On offense his minutes are split evenly across the spots he plays; on defense each spot counts the full minutes of everyone who can guard it (so a switchable defender counts everywhere he can go, and a spot under 40 is thin). Quality is his season offense / defense style grade (0-100 within his position), minutes-weighted; players to hide on defense count nowhere.</p>
@@ -3084,6 +3086,44 @@ async function renderTrades(sel) {
     ${teams.map(t => tradeBlock(Z, t, F)).join('')}`;
   $('#trade-team').addEventListener('change', e => { location.hash = e.target.value ? `trades/${e.target.value}` : 'trades'; });
 }
+// Team Needs tab: every team's positional matrix, biggest needs and best-fitting next-draft prospects, and which prospects fit the most teams
+async function renderNeeds() {
+  const view = $('#view');
+  const Z = await seasonData();
+  await fantasyData(); await perData(); await BIRTHS_P;
+  if (!STY_BY) { try { STY_BY = Object.fromEntries((await styIndex()).players.filter(x => x.pid).map(x => [x.pid, x])); } catch (e) { STY_BY = {}; } }
+  await needsData(); await demandData();
+  if (!DRAFT_NEXT) { try { DRAFT_NEXT = await getJSON(`data/drafts/${DRAFT_NEXT_YEAR}.json`); } catch (e) { DRAFT_NEXT = { rows: [] }; } }
+  const teams = Z.teams.filter(t => t.players && t.players.length).slice().sort((a, b) => (a.team_name || a.team).localeCompare(b.team_name || b.team));
+  teams.forEach(t => { teamPosCoverage(t); try { teamStyleNeeds(Z, t); } catch (e) { t._needs = null; } draftMatches(t); });
+  const pop = {};
+  teams.forEach(t => (t._draft ? t._draft.M : []).forEach((x, i) => { const k = x.r._i;
+    (pop[k] = pop[k] || { r: x.r, teams: [] }).teams.push({ team: t.team, i: i + 1, m: x.m }); }));
+  const P = Object.values(pop).sort((a, b) => b.teams.length - a.teams.length || a.teams.reduce((s, x) => s + x.i, 0) / a.teams.length - b.teams.reduce((s, x) => s + x.i, 0) / b.teams.length);
+  const cell = c => `<td class="num small">${c.m.toFixed(0)}</td><td>${qPill(c.q)}</td>`;
+  const matrix = t => !t._cov ? '<p class="muted small">Not enough rotation players with position labels yet.</p>'
+    : `<div class="table-wrap"><table class="pos-cov small"><thead><tr><th></th>${SLOTS.map(k => `<th colspan="2">${k}</th>`).join('')}</tr></thead><tbody>
+      <tr><td><b>Offense</b> <span class="muted">min · grade</span></td>${t._cov.map(c => cell(c.o)).join('')}</tr>
+      <tr><td><b>Defense</b> <span class="muted">min · grade</span></td>${t._cov.map(c => cell(c.d)).join('')}</tr></tbody></table></div>`;
+  const needs = t => { const L = [];
+    if (t._needTxt && t._needTxt.length) L.push(`<b>Position:</b> ${t._needTxt.join(' · ')}`);
+    if (t._needs && t._needs.alpha.length) L.push(`<b>Alpha cover:</b> ${t._needs.S.filter(f => t._needs.alpha.includes(f.k)).map(f => esc(f.label.toLowerCase())).join(', ')}`);
+    if (t._needs && t._needs.S.length) { const st = t._needs.S.filter(f => !t._needs.alpha.includes(f.k)); if (st.length) L.push(`<b>Style:</b> ${st.map(f => esc(f.label.toLowerCase())).join(', ')}`); }
+    if (t._needs && t._needs.W.length) L.push(`<b>Box score:</b> ${t._needs.W.map(k => { const c = TEAM_CATS.find(c => c[4] === k); return c ? esc(c[1].toLowerCase()) : k; }).join(', ')}`);
+    if (t._hidden && t._hidden.length) L.push(`<span class="pill VERY_BAD">hide on D</span> ${t._hidden.map(p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a>`).join(', ')}`);
+    return L.length ? L.map(x => `<p class="small" style="margin:2px 0">${x}</p>`).join('') : '<p class="muted small">No clear needs.</p>'; };
+  const picks = t => !t._draft ? '<span class="muted">–</span>' : t._draft.M.map((x, i) => `${i + 1}. <a href="#prospect/${DRAFT_NEXT_YEAR}/${x.r._i}">${esc(x.r.name)}</a> <span class="muted small">#${x.r.pred.class_rank} · ${Math.round(100 * x.m)}%</span>`).join(' &nbsp; ');
+  view.innerHTML = `<h2>Team Needs</h2>
+    <p class="lede">Each team's positional matrix (offense and defense minutes per game and minutes-weighted season style grade at each spot, from the players' position labels), its biggest needs (positional gaps, the alpha speed gap, style deficits, weak box-score categories and the players to hide on defense, as on each <a href="#season">team page</a>), and the five ${DRAFT_NEXT_YEAR} prospects among the model's top ${DRAFT_POOL} who best fit them, closest match first. Below: which prospects fit the most teams.</p>
+    <p class="small">${teams.map(t => `<a href="#needs" data-jump="nd-${t.team}">${t.team}</a>`).join(' · ')} · <a href="#needs" data-jump="nd-pop">Most-needed prospects ↓</a></p>
+    ${teams.map(t => `<div class="card" id="nd-${t.team}" style="padding:10px 14px;margin-bottom:12px"><h3 style="margin:0 0 6px"><a href="#season/${t.team}">${esc(t.team_name || t.team)}</a></h3>
+      ${matrix(t)}${needs(t)}<p class="small" style="margin-top:6px"><b>${DRAFT_NEXT_YEAR} prospects who fit:</b> ${picks(t)}</p></div>`).join('')}
+    <h3 id="nd-pop">Most-needed ${DRAFT_NEXT_YEAR} prospects <span class="muted small">· how many teams list him among their five best fits</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Prospect</th><th class="num">Model rank</th><th>Position</th><th class="num">Teams</th><th>Teams (his place in their list)</th></tr></thead><tbody>
+    ${P.map((x, i) => `<tr><td class="rank">${i + 1}</td><td><a href="#prospect/${DRAFT_NEXT_YEAR}/${x.r._i}">${esc(x.r.name)}</a></td><td class="num">${x.r.pred.class_rank}</td><td class="small">${esc(x.r.role ? x.r.role.overall : '')}</td>
+      <td class="num"><b>${x.teams.length}</b></td><td class="small">${x.teams.sort((a, b) => a.i - b.i).map(y => `<a href="#season/${y.team}">${y.team}</a> <span class="muted">${y.i}</span>`).join(', ')}</td></tr>`).join('')}</tbody></table></div>`;
+  view.querySelectorAll('[data-jump]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); const el = document.getElementById(a.dataset.jump); if (el) el.scrollIntoView({ behavior: 'smooth' }); }));
+}
 async function renderDemand() {
   const view = $('#view');
   const D = await demandData(); await BIRTHS_P;
@@ -3112,6 +3152,7 @@ async function route() {
     else if (page === 'ratings') await renderRatings();
     else if (page === 'trades') await renderTrades(arg);
     else if (page === 'demand') await renderDemand();
+    else if (page === 'needs') await renderNeeds();
     else if (page === 'season') await renderSeason(arg);
     else if (page === 'game') await renderGame(arg);
     else if (page === 'splayer') await renderSeasonPlayer(arg);
