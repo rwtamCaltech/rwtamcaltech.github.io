@@ -1909,7 +1909,9 @@ const roleText = o => !o ? '' : [`Offense: ${o.off}${o.why_off.length ? ` (${o.w
 // usage context (gmrank/usage.py): vs his teammates (college) and his class position group / archetype
 const usageText = u => { if (!u) return ''; const pc = x => x == null ? '' : ordinal(Math.round(x * 100));
   const lvl = `${u.level} for ${u.src === 'intl' ? (u.group === 'international' ? 'an international' : `an international ${u.group}`) : `a ${u.group}`} in the class (${pc(u.pct)} pct, avg ${u.avg}%)`;
-  if (u.src === 'intl') return `Usage ~${u.usg}% (estimated from his box score; no teammate data) · ${lvl}`;
+  if (u.src === 'intl') return `Usage ${u.est ? '~' : ''}${u.usg}%${u.est ? ' (estimated from his box score, on RealGM\'s scale)' : ' (RealGM)'} · ${u.level} vs ${u.n} ${u.group === 'international' ? '' : u.group + ' '}internationals on the boards since ${u.since || 2016} (${pc(u.pct)} pct, avg ${u.avg}%)`
+    + (u.arch ? ` · ${pc(u.arch_pct)} pct among ${u.arch_n} international ${u.arch}s (avg ${u.arch_avg}%)` : '')
+    + (u.like && u.like.length ? ` · closest past usage: ${u.like.map(x => `${x.name.trim()} (${x.year}, ${x.usg}%)`).join(', ')}` : '') + ' · no teammate data';
   return `Usage ${u.usg}% · ${ordinal(u.team_rank)} of ${u.team_n} on ${u.team} (teammates avg ${u.mates}%, ${u.rel >= 0 ? '+' : ''}${u.rel}): ${u.focus} · ${lvl}`
     + (u.arch ? ` · ${pc(u.arch_pct)} pct among ${u.arch}s (avg ${u.arch_avg}%)` : '')
     + (u.shared ? ` · shared offense (top teammate usage ${u.team_top}%)${u.hidden ? ': the system may be holding his number down' : ''}` : ''); };
