@@ -1765,7 +1765,7 @@ async function renderSeasonPlayer(pid) {
     const where = proj.none ? `${esc(proj.last_team || '')} <span class="muted">(last tracked ${seasonLabel(proj.last_season)}; not on a ${seasonLabel(S._season ? S._season.season : 2027)} roster)</span>`
       : `<span class="team-tag">${proj.team}</span><a href="#outlook/${proj.team}">${esc(proj.team_name)}</a>`;
     view.innerHTML = `${proj.none ? '<a class="back" href="#styles">← Player styles</a>' : `<a class="back" href="#outlook/${proj.team}">← ${esc(proj.team_name)} outlook</a>`}
-      <div class="hero"><div class="who"><h2>${esc(proj.name)}</h2>${ageLine(prof && prof.Age, prof && prof.year, proj.age, pid)}<p>${where} · ${esc(proj.pos || '')}${proj.none ? '' : ` · no ${seasonLabel(proj.season)} games yet`} · <a href="https://www.basketball-reference.com/players/${pid[0]}/${pid}.html">Basketball-Reference</a></p></div>
+      <div class="hero"><div class="who"><h2>${esc(proj.name)}</h2>${ageLine(prof && prof.Age, prof && prof.year, proj.age, pid)}<p>${where} · ${esc(proj.pos || '')}${proj.none ? '' : ` · no ${seasonLabel(proj.season)} games yet`} · <a href="https://www.basketball-reference.com/players/${pid[0]}/${pid}.html">Basketball-Reference</a></p><div id="pos-slot"></div></div>
         <div class="stat-tiles">${projTile}</div></div>
       <div id="flag-slot"></div>
       <div id="sty-slot"></div>
@@ -1777,7 +1777,7 @@ async function renderSeasonPlayer(pid) {
     return;
   }
   view.innerHTML = `<a class="back" href="#season/${p.team}">← ${esc(p.team)}</a>${proj ? ` <a class="back" href="#outlook/${proj.team}">· ${esc(proj.team)} outlook</a>` : ''}
-    <div class="hero"><div class="who"><h2>${esc(p.name)}</h2>${ageLine(prof && prof.Age, prof && prof.year, proj && proj.age, pid)}<p><span class="team-tag">${p.team}</span><a href="#season/${p.team}">${esc(p.team)}</a> · ${p.games} games, ${p.mpg} min/game</p></div>
+    <div class="hero"><div class="who"><h2>${esc(p.name)}</h2>${ageLine(prof && prof.Age, prof && prof.year, proj && proj.age, pid)}<p><span class="team-tag">${p.team}</span><a href="#season/${p.team}">${esc(p.team)}</a> · ${p.games} games, ${p.mpg} min/game</p><div id="pos-slot"></div></div>
       <div class="stat-tiles"><div class="tile" title="${seasonTip(p, 'grade')}"><div class="k">Season grade</div><div class="v">${gradePill(p.grade)}</div><div class="small muted">${p.score == null ? 'no graded games' : `score ${sgn(p.score, 1)} over ${p.graded} graded games${p.grade_pct != null ? ` · ${ordn(p.grade_pct)} pct` : ''}`}</div></div>
         <div class="tile" title="${seasonTip(p, 'off_grade')}"><div class="k">Offense</div><div class="v">${gradePill(p.off_grade)}</div><div class="small muted">${p.off_score == null ? '' : `score ${sgn(p.off_score, 1)}${p.off_pct != null ? ` · ${ordn(p.off_pct)} pct` : ''}`}</div></div>
         <div class="tile" title="${seasonTip(p, 'def_grade')}"><div class="k">Defense</div><div class="v">${gradePill(p.def_grade)}</div><div class="small muted">${p.def_score == null ? '' : `score ${sgn(p.def_score, 1)}${p.def_pct != null ? ` · ${ordn(p.def_pct)} pct` : ''}`}</div></div>
@@ -2495,7 +2495,8 @@ async function styleSlot(view, pid, prof = null) {   // the style block on playe
   const got = await styleByPid(pid), slot = $('#sty-slot', view);
   await fantasyData(); await perData();
   if (!got || !slot) return;
-  slot.innerHTML = (got.p.position ? roleBlock({ role: got.p.position }, true) : '') + styleBlock(got.p, got.X, true, prof) + `<p class="small"><a href="#styles">All player styles →</a></p>`;
+  const ps = $('#pos-slot', view); if (ps && got.p.position) ps.innerHTML = roleBlock({ role: got.p.position }, true);
+  slot.innerHTML = styleBlock(got.p, got.X, true, prof) + `<p class="small"><a href="#styles">All player styles →</a></p>`;
   bindStyTips(slot);
 }
 // ex-players of a team (default the Lakers) playing elsewhere this season, best season grade first
