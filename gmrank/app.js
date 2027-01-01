@@ -1212,6 +1212,7 @@ async function renderSeason(team) {
     ${moverSection(Z, team)}
     ${wayOut(Z, t)}
     ${teamRanks(Z, t)}
+    ${teamPosCoverage(t)}
     ${teamStyleNeeds(Z, t)}
     ${NEEDS && NEEDS.fams.length ? alphaBlock(Z, t) : ''}
     ${teamFit(Z, t)}
@@ -1418,6 +1419,34 @@ function alphaBlock(Z, t) {
     Fast-footed / point-of-attack guards and wings beside them: ${X.fast.length ? X.fast.map(p => `${nm(p)} <span class="muted small">${p.mpg}</span>`).join(', ') : '<span class="muted">none</span>'} = <b>${Math.round(X.cover)}%</b> of rotation minutes.</p>
     ${X.flag ? `<p class="small">${H.length ? `<b>In-house:</b> ${H.map(h => `${nm(h.p)} <span class="muted small">(${h.p.games ? `${h.p.games} games, ${h.p.mpg} min/g` : 'no games this season'}; ${h.shows.map(([x, w]) => `${esc(x.f.label.toLowerCase())}, ${w}`).join('; ')})</span>${h.from ? ` could take minutes from ${nm(h.from.q)}` : ''}`).join(' · ')}. ` : '<b>In-house:</b> nobody playing little has shown fast feet or point-of-attack D. '}</p>${(G => G.length ? `<p class="small"><b>Outside options for the gap</b> (guards and wings whose labels show foot speed or point-of-attack D, best match first): ${G.map(x => `${nm(x.p)} <span class="team-tag">${x.p.team}</span> ${gradePill(x.p.grade)} <span class="muted small">${Math.round(x.match)}%${costly(x) ? ', costly' : ''}</span>`).join(' · ')}. <b>Who could help</b> below puts foot speed and point-of-attack D first among the style needs and marks them <span class="pill sv-elite">fills the alpha gap</span>.</p>` : '')((fitCandidates(Z, t) || {}).G || [])}` : ''}
     <p class="small muted">Slow = a this-season style score of ${ALPHA.slow} or below (vs his position) in foot speed or point-of-attack D, or bottom 20 on the <a href="#season/stat:poa">point-of-attack</a> leaderboard; bigs aren't judged here (rim protection covers them). Fast = ${ALPHA.fast}+ in either, or top 20 at the point of attack, guards and wings only. Severity = (slow alphas + ${ALPHA.poaW} × other bottom-20 POA rotation players) × (1 − cover); the worst ${ALPHA.flag} teams are flagged.</p>`;
+}
+// positional coverage (gmrank/nba_positions.py labels): who covers each spot on offense and defense, and where the gaps are
+const SLOTS = ['PG', 'SG', 'SF', 'PF', 'C'];
+const qPill = v => v == null ? '<span class="muted">–</span>' : `<span class="pill ${v >= 80 ? 'sv-elite' : v >= 60 ? 'sv-good' : v >= 40 ? 'sv-mid' : 'VERY_BAD'}">${Math.round(v)}</span>`;
+function teamPosCoverage(t) {
+  if (!STY_BY) return '';
+  const rot = t.players.filter(p => p.mpg >= 10 && STY_BY[p.pid] && STY_BY[p.pid].ps);
+  if (rot.length < 5) return '';
+  const S = SLOTS.map(() => ({ o: [], d: [] })); let hid = [];
+  rot.forEach(p => { const x = STY_BY[p.pid], ps = x.ps;
+    ps.os.forEach(k => S[k - 1].o.push({ p, m: p.mpg / ps.os.length, q: x.og, lab: ps.o }));
+    if (ps.d === 'hidden') hid.push(p); else ps.ds.forEach(k => S[k - 1].d.push({ p, m: p.mpg, q: x.dg, lab: ps.d })); });
+  const agg = L => { const m = L.reduce((a, x) => a + x.m, 0), w = L.filter(x => x.q != null), wm = w.reduce((a, x) => a + x.m, 0);
+    return { m, q: wm ? w.reduce((a, x) => a + x.m * x.q, 0) / wm : null }; };
+  const who = L => L.sort((a, b) => b.m - a.m).slice(0, 4).map(x => `<a href="#splayer/${x.p.pid}" title="${esc(x.lab)}">${esc(x.p.name)}</a> <span class="muted small">${x.m.toFixed(0)}</span>`).join(', ') || '<span class="muted">nobody</span>';
+  const need = [];
+  const rows = S.map((z, i) => { const o = agg(z.o), d = agg(z.d);
+    if (d.m < 40) need.push(`<b>a ${SLOTS[i]} defender</b> <span class="muted small">(only ${d.m.toFixed(0)} min/game from players who can guard the ${SLOTS[i]})</span>`);
+    else if (d.q != null && d.q < 45) need.push(`<b>a better ${SLOTS[i]} defender</b> <span class="muted small">(the ones guarding there grade ${Math.round(d.q)})</span>`);
+    if (o.m < 24) need.push(`<b>a ${SLOTS[i]} on offense</b> <span class="muted small">(only ${o.m.toFixed(0)} min/game from players who play there)</span>`);
+    else if (o.q != null && o.q < 45) need.push(`<b>better offense at ${SLOTS[i]}</b> <span class="muted small">(the ones playing there grade ${Math.round(o.q)})</span>`);
+    return `<tr><td><b>${SLOTS[i]}</b></td><td class="num">${o.m.toFixed(0)}</td><td>${qPill(o.q)}</td><td class="small">${who(z.o)}</td><td class="num">${d.m.toFixed(0)}</td><td>${qPill(d.q)}</td><td class="small">${who(z.d)}</td></tr>`; });
+  const hm = hid.reduce((a, p) => a + p.mpg, 0);
+  return `<h3>Positional coverage</h3>
+    <p class="lede">Each rotation player's (10+ min/game) offensive and defensive positions, from his height, build and style percentiles (the draft board's position rules; hover a name for his label, or see his player page). On offense his minutes are split evenly across the spots he plays; on defense each spot counts the full minutes of everyone who can guard it (so a switchable defender counts everywhere he can go, and a spot under 40 is thin). Quality is his season offense / defense style grade (0-100 within his position), minutes-weighted; players to hide on defense count nowhere.</p>
+    <div class="table-wrap"><table class="pos-cov"><thead><tr><th>Spot</th><th class="num">Off min</th><th>Off quality</th><th>Plays there on offense</th><th class="num" title="minutes per game of everyone who can guard this spot">Def min available</th><th>Def quality</th><th>Can guard it</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+    ${hid.length ? `<p><span class="pill VERY_BAD">hide on D</span> ${hid.map(p => `<a href="#splayer/${p.pid}">${esc(p.name)}</a> <span class="muted small">${p.mpg}</span>`).join(', ')}: <b>${hm.toFixed(0)}</b> min/game the others have to cover for.</p>` : ''}
+    <p><b>Needs by position:</b> ${need.length ? need.join(' · ') : '<span class="muted">every spot is covered on both ends by players who grade 45+</span>'}</p>`;
 }
 function teamStyleNeeds(Z, t) {
   const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team]; if (!TN || !TN.tot) return '';
@@ -1839,13 +1868,13 @@ const roleText = o => !o ? '' : [`Offense: ${o.off}${o.why_off.length ? ` (${o.w
 const roleTip = r => r.role ? ` title="${esc(roleText(r.role))}"` : '';
 const BODY_ABBR = { ectomorph: 'ecto', mesomorph: 'meso', endomorph: 'endo' };
 const roleCells = r => r.role ? `<td class="nowrap small"${roleTip(r)}>${esc(r.role.overall.replace(' · hide on D', ''))}${r.role.notes.some(n => n.startsWith('cross')) ? ' <span class="muted">⇄</span>' : ''}${r.role.def === 'hidden' ? ' <span class="pill VERY_BAD">hide on D</span>' : ''}${r.role.notes.some(n => n.startsWith('hide on offense')) ? ' <span class="pill BAD">hide on O</span>' : ''}${r.role.notes.some(n => n.startsWith('raw')) ? ' <span class="pill BAD">raw</span>' : ''}</td><td class="small"${r.role.body_est ? ' title="needs a real weight (RealGM bio); the listed one is estimated from height"' : ''}>${r.role.body ? BODY_ABBR[r.role.body] : r.role.body_est ? '?' : '–'}</td>` : '<td></td><td></td>';
-function roleBlock(r) {
+function roleBlock(r, nba = false) {
   const o = r.role; if (!o) return '';
   return `<h3>Position</h3><div class="card" style="padding:10px 14px;margin-bottom:14px"><p><b>${esc(o.overall)}</b>${o.body ? ` · ${esc(o.body)}${o.bmi ? ` <span class="muted small">(BMI ${o.bmi})</span>` : ''}` : o.body_est ? ' · <span class="muted small">body type unknown until RealGM gives his weight (the listed weight is estimated from height)</span>' : ''}</p>
     <dl class="role-dl"><dt>Offense</dt><dd><b>${esc(o.off)}</b>${o.why_off.length ? ` <span class="small muted">${esc(o.why_off.join('; '))}</span>` : ''}</dd>
     <dt>Defense</dt><dd>${o.def === 'hidden' ? '<span class="pill VERY_BAD">hide on defense</span>' : `<b>${esc(o.def)}</b>`}${o.why_def.length ? ` <span class="small muted">${esc(o.why_def.join('; '))}</span>` : ''}</dd>
     ${o.notes.length ? `<dt>Notes</dt><dd class="small">${o.notes.map(esc).join('<br>')}</dd>` : ''}</dl>
-    <p class="small muted">From his height, build and the skills heatmap (class percentiles: green 60th+, excellent 80th+, red 35th or lower): shooting = Jumper/Gravity, ball skills and horizontal athleticism = Handles (unassisted makes), passing = Vision, vertical = Vert, slashing = PaintUse, toughness = Tough, boards = OBoard/DBoard, fouling = StayInCt.</p></div>`;
+    <p class="small muted">${nba ? `From his height, build and ${o.basis === 'season' ? 'his latest season' : 'his career'}'s style percentiles (within his position group), read with the draft board's position rules: shooting = 3P% and FT%, gravity = points from three, self-created threes and 3P%, ball skills = self-created makes, passing = assist %, vertical = dunk rate, slashing = rim pressure, toughness = points from free throws. Defense: a base position from height, down a spot when quick (point-of-attack defender, speed on defense, or steals with three-point contests), up a spot when strong (build with defensive boards, blocks or at-rim defense), the 5 with rim protection, a spot further each way for an elite on-court defender; hide on defense when his defensive role grade says so. Build is his weight against what's typical for his height and position group.` : 'From his height, build and the skills heatmap (class percentiles: green 60th+, excellent 80th+, red 35th or lower): shooting = Jumper/Gravity, ball skills and horizontal athleticism = Handles (unassisted makes), passing = Vision, vertical = Vert, slashing = PaintUse, toughness = Tough, boards = OBoard/DBoard, fouling = StayInCt.'}</p></div>`;
 }
 // sticky first n columns of a table (left offsets from the header widths); past the name only on wider screens
 function freezeCols(t, n) {
@@ -2466,7 +2495,7 @@ async function styleSlot(view, pid, prof = null) {   // the style block on playe
   const got = await styleByPid(pid), slot = $('#sty-slot', view);
   await fantasyData(); await perData();
   if (!got || !slot) return;
-  slot.innerHTML = styleBlock(got.p, got.X, true, prof) + `<p class="small"><a href="#styles">All player styles →</a></p>`;
+  slot.innerHTML = (got.p.position ? roleBlock({ role: got.p.position }, true) : '') + styleBlock(got.p, got.X, true, prof) + `<p class="small"><a href="#styles">All player styles →</a></p>`;
   bindStyTips(slot);
 }
 // ex-players of a team (default the Lakers) playing elsewhere this season, best season grade first
