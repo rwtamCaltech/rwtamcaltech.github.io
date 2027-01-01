@@ -1111,6 +1111,7 @@ async function renderSeason(team) {
   await BIRTHS_P;
   if (!STY_BY) { try { STY_BY = Object.fromEntries((await styIndex()).players.filter(x => x.pid).map(x => [x.pid, x])); } catch (e) { STY_BY = {}; } }
   await needsData(); await demandData();
+  if (!DRAFT_NEXT) { try { DRAFT_NEXT = await getJSON(`data/drafts/${DRAFT_NEXT_YEAR}.json`); } catch (e) { DRAFT_NEXT = { rows: [] }; } }
   let jump = null;   // #season/stat:fg3pg or #season/top:def_bot opens that tab and scrolls to it
   if (team && team.includes(':')) { const [kind, key, pid] = team.split(':'); jump = { kind, key: decodeURIComponent(key), pid }; team = null; }
   const lede = `<p class="lede">Every ${seasonLabel(Z.season)} game, newest first, updated nightly (2 AM Pacific). Each team's <b>expectation</b> uses the players who actually played and their minutes: each player's expected impact is his Outlook projection (last three seasons, recency- and games-weighted; rookies from draft slot and college stats), blended with his box-score impact this season once he has ${Z.min_games} games (games ÷ (games + ${Z.season_k})). Expected margin = home − away + ${Z.home_edge} for home court (the <b>roster expectation</b>, which player grades use). The <b>spread</b> counts season form from a player's ${Z.spread_min_g || 3}rd game (games ÷ (games + ${Z.spread_k || 25})) and adds each team's average margin over that forecast so far × games ÷ (games + ${Z.form_k || 15}). <b>Coach score</b> adds up actual margin − spread for his team over its games (points), so + means the team beat the spread. The <b>injury score</b> adds up what absent rotation players would have added over a replacement-level fill-in. Click a game for its box score and player grades.</p>`;
@@ -1216,6 +1217,7 @@ async function renderSeason(team) {
     ${teamStyleNeeds(Z, t)}
     ${NEEDS && NEEDS.fams.length ? alphaBlock(Z, t) : ''}
     ${teamFit(Z, t)}
+    ${draftMatches(t)}
     <h3>Trade options and plausible trades <span class="muted small">· same as the <a href="#trades/${t.team}">Trade Options</a> tab</span></h3>${tradeBlock(Z, t, allFits(Z), false)}
     <h3>Players by grade</h3>
     <p class="lede">Each player's season grade is his minutes-weighted average game score (games with ${5}+ minutes), graded on a curve against every player this season (A+ top 3%, A range top 13%, B− or better top 48%, D or F bottom 15%; box scores are curved against every graded game); click a player for every game, or a column to sort (Fantasy sorts by Basketball Monster rank). Each game score is 70% impact (box score, against his expectation, plus-minus, counterparts) and 30% production (game PER against a typical rotation player, his own last three seasons and, upside only, what this team got last season from his position and starter/bench slot); an otherworldly line (PER 30+ over 25+ minutes or 60+ fantasy points) is an A+. Hover a game's Grade on his page for every part.</p>
@@ -1420,6 +1422,40 @@ function alphaBlock(Z, t) {
     ${X.flag ? `<p class="small">${H.length ? `<b>In-house:</b> ${H.map(h => `${nm(h.p)} <span class="muted small">(${h.p.games ? `${h.p.games} games, ${h.p.mpg} min/g` : 'no games this season'}; ${h.shows.map(([x, w]) => `${esc(x.f.label.toLowerCase())}, ${w}`).join('; ')})</span>${h.from ? ` could take minutes from ${nm(h.from.q)}` : ''}`).join(' · ')}. ` : '<b>In-house:</b> nobody playing little has shown fast feet or point-of-attack D. '}</p>${(G => G.length ? `<p class="small"><b>Outside options for the gap</b> (guards and wings whose labels show foot speed or point-of-attack D, best match first): ${G.map(x => `${nm(x.p)} <span class="team-tag">${x.p.team}</span> ${gradePill(x.p.grade)} <span class="muted small">${Math.round(x.match)}%${costly(x) ? ', costly' : ''}</span>`).join(' · ')}. <b>Who could help</b> below puts foot speed and point-of-attack D first among the style needs and marks them <span class="pill sv-elite">fills the alpha gap</span>.</p>` : '')((fitCandidates(Z, t) || {}).G || [])}` : ''}
     <p class="small muted">Slow = a this-season style score of ${ALPHA.slow} or below (vs his position) in foot speed or point-of-attack D, or bottom 20 on the <a href="#season/stat:poa">point-of-attack</a> leaderboard; bigs aren't judged here (rim protection covers them). Fast = ${ALPHA.fast}+ in either, or top 20 at the point of attack, guards and wings only. Severity = (slow alphas + ${ALPHA.poaW} × other bottom-20 POA rotation players) × (1 − cover); the worst ${ALPHA.flag} teams are flagged.</p>`;
 }
+// the next draft's prospects who best fit a team's needs (positional gaps, style deficits with the alpha speed gap first,
+// weak box-score categories), each need read off the prospect heatmap (class percentiles 0-1) or his position labels
+const DRAFT_NEXT_YEAR = 2027, DRAFT_POOL = 45;
+let DRAFT_NEXT = null;
+const slotsOf = l => { if (!l || l === 'hidden') return [];
+  if (l.startsWith('combo guard')) return [1, 2]; if (l.startsWith('point forward')) return [1, 4];
+  const b = l.split(' (')[0], m = b.toUpperCase().split(/[\s\/-]+/).map(x => SLOTS.indexOf(x) + 1).filter(x => x > 0);
+  return b.includes('-') && m.length === 2 ? SLOTS.map((_, i) => i + 1).filter(i => i >= m[0] && i <= m[1]) : [...new Set(m)]; };
+const mean2 = (a, b) => a == null ? b : b == null ? a : (a + b) / 2;
+const FAM_SKILL = { rim: P => P.PaintUse, vert: P => P.Vert, three: P => mean2(P.Jumper, P.Gravity), ftdraw: P => P.Tough, create: P => P.Handles,
+  pass: P => P.Vision, eff: P => P.Jumper, trans: P => mean2(P.Vert, P.Stl), oreb: P => P.OBoard, feet: P => P.Handles, hands: P => P.Stl,
+  blocks: P => P.Blk, dreb: P => P.DBoard, rimd: P => P.Blk, perim: P => mean2(P.Stl, P.Handles), disc: P => P.StayInCt, phys: P => P.Tough };
+const CAT_SKILL = { pts: P => Math.max(P.Handles ?? 0, P.Jumper ?? 0, P.PaintUse ?? 0), orb: P => P.OBoard, drb: P => P.DBoard, trb: P => mean2(P.OBoard, P.DBoard),
+  ast: P => P.Vision, stl: P => P.Stl, blk: P => P.Blk, fg3: P => P.Gravity, ftm: P => P.Tough, pf: P => P.StayInCt, fgp: P => P.PaintUse,
+  '3pp': P => P.Jumper, ftp: P => P.Jumper, ts: P => P.Jumper };
+function draftMatches(t) {
+  const rows = (DRAFT_NEXT && DRAFT_NEXT.rows || []).filter(r => !r.other && r.pred && r.pred.class_rank && r.pred.class_rank <= DRAFT_POOL && r.pct);
+  const N = [];
+  (t._posNeed || []).forEach(n => N.push({ lab: `${SLOTS[n.k - 1]} ${n.side === 'o' ? 'on offense' : 'defender'}`, kind: 'Position',
+    f: r => slotsOf(n.side === 'o' ? r.role && r.role.off : r.role && r.role.def).includes(n.k) ? 1 : 0 }));
+  const TN = t._needs || { W: [], S: [], alpha: [] };
+  TN.S.forEach(fm => FAM_SKILL[fm.k] && N.push({ lab: fm.label.toLowerCase(), kind: TN.alpha.includes(fm.k) ? 'Alpha cover' : 'Style', f: r => FAM_SKILL[fm.k](r.pct) }));
+  TN.W.forEach(k => { const c = TEAM_CATS.find(c => c[4] === k); if (c && CAT_SKILL[k]) N.push({ lab: c[1].toLowerCase(), kind: 'Box score', f: r => CAT_SKILL[k](r.pct) }); });
+  if (!rows.length || !N.length) return '';
+  const M = rows.map(r => { const v = N.map(n => n.f(r) ?? 0); return { r, v, m: v.reduce((a, x) => a + x, 0) / N.length }; })
+    .sort((a, b) => b.m - a.m || a.r.pred.class_rank - b.r.pred.class_rank).slice(0, 5);
+  const kinds = [...new Set(N.map(n => n.kind))];
+  return `<h3>${DRAFT_NEXT_YEAR} draft prospects who fit the needs <span class="muted small">· <a href="#drafts/${DRAFT_NEXT_YEAR}">the board</a></span></h3>
+    <p class="lede">The five best matches among the model's top ${DRAFT_POOL} of the ${DRAFT_NEXT_YEAR} class for this team's needs: ${kinds.map(k => `<b>${k.toLowerCase()}</b> (${N.filter(n => n.kind === k).map(n => esc(n.lab)).join(', ')})`).join('; ')}. Each need is read off the prospect's heatmap (class percentile) or his offense / defense position label (1 if it covers the spot); match = the average, closest first.</p>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Prospect</th><th class="num">Model rank</th><th>Position</th><th class="num">Match</th><th>Covers (70th pct+ or the spot)</th></tr></thead><tbody>
+    ${M.map((x, i) => `<tr><td class="rank">${i + 1}</td><td><a href="#prospect/${DRAFT_NEXT_YEAR}/${x.r._i}">${esc(x.r.name)}</a></td><td class="num">${x.r.pred.class_rank}</td>
+      <td class="small">${esc(x.r.role ? x.r.role.overall : '')}</td><td class="num"><b>${Math.round(100 * x.m)}%</b></td>
+      <td class="small">${N.filter((n, j) => x.v[j] >= 0.7).map(n => esc(n.lab)).join(', ') || '<span class="muted">none strongly</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
 // positional coverage (gmrank/nba_positions.py labels): who covers each spot on offense and defense, and where the gaps are
 const SLOTS = ['PG', 'SG', 'SF', 'PF', 'C'];
 const qPill = v => v == null ? '<span class="muted">–</span>' : `<span class="pill ${v >= 80 ? 'sv-elite' : v >= 60 ? 'sv-good' : v >= 40 ? 'sv-mid' : 'VERY_BAD'}">${Math.round(v)}</span>`;
@@ -1434,8 +1470,10 @@ function teamPosCoverage(t) {
   const agg = L => { const m = L.reduce((a, x) => a + x.m, 0), w = L.filter(x => x.q != null), wm = w.reduce((a, x) => a + x.m, 0);
     return { m, q: wm ? w.reduce((a, x) => a + x.m * x.q, 0) / wm : null }; };
   const who = L => L.sort((a, b) => b.m - a.m).slice(0, 4).map(x => `<a href="#splayer/${x.p.pid}" title="${esc(x.lab)}">${esc(x.p.name)}</a> <span class="muted small">${x.m.toFixed(0)}</span>`).join(', ') || '<span class="muted">nobody</span>';
-  const need = [];
+  const need = [], posNeed = t._posNeed = [];
   const rows = S.map((z, i) => { const o = agg(z.o), d = agg(z.d);
+    if (d.m < 40 || (d.q != null && d.q < 45)) posNeed.push({ k: i + 1, side: 'd' });
+    if (o.m < 24 || (o.q != null && o.q < 45)) posNeed.push({ k: i + 1, side: 'o' });
     if (d.m < 40) need.push(`<b>a ${SLOTS[i]} defender</b> <span class="muted small">(only ${d.m.toFixed(0)} min/game from players who can guard the ${SLOTS[i]})</span>`);
     else if (d.q != null && d.q < 45) need.push(`<b>a better ${SLOTS[i]} defender</b> <span class="muted small">(the ones guarding there grade ${Math.round(d.q)})</span>`);
     if (o.m < 24) need.push(`<b>a ${SLOTS[i]} on offense</b> <span class="muted small">(only ${o.m.toFixed(0)} min/game from players who play there)</span>`);
@@ -1492,6 +1530,7 @@ function fitCandidates(Z, t) {   // cached: {T, good, bad, C (top 12 attainable 
   const TN = NEEDS && NEEDS.fams.length && teamNeeds(Z)[t.team], AX = TN && alphaCover(Z)[t.team];
   const AF = AX && AX.flag ? TN.fams.filter(x => x.i === AX.FE || x.i === AX.PE) : [];   // alpha speed gap: foot speed and POA D go first
   const S = TN ? AF.concat(TN.deficits.filter(x => !AF.includes(x))).slice(0, NEED_TOP) : [];
+  t._needs = { W, S: S.map(x => x.f), alpha: AF.map(x => x.f.k) };   // for the draft matches below
   const styleFit = (e, which) => { const st = e && e[which]; return { v: S.map(x => st ? st[0][x.i] ?? 0 : 0), fills: st ? S.filter(x => st[1].includes(x.i)).map(x => x.f.label) : [] }; };
   const ALL = Object.entries(src).map(([pid, tags]) => { const p = who[pid]; if (!p || !(W.length + S.length) || !PERJ[pid]) return null;
     const ps = W.map(k => [k, posPct(pid, k)]).filter(x => x[1] != null); if (W.length && ps.length < Math.ceil(W.length / 2)) return null;
