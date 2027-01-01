@@ -1961,6 +1961,26 @@ function rowCountry(r) {
 }
 // other countries he represents (Wikipedia nationality categories), beyond his birth country (Cadeau: Sweden)
 const alsoNations = r => (r.nations || []).filter(c => c !== rowCountry(r));
+// small flags: country of birth, other nationalities (Wikipedia), and the college's logo (flagcdn.com / ESPN CDN, linked, not copied)
+const ISO2 = { 'United States': 'us', Angola: 'ao', Argentina: 'ar', Australia: 'au', Austria: 'at', Bahamas: 'bs', Belgium: 'be', 'Bosnia and Herzegovina': 'ba',
+  Brazil: 'br', 'United Kingdom': 'gb', Bulgaria: 'bg', Cameroon: 'cm', Canada: 'ca', 'Cape Verde': 'cv', China: 'cn', 'DR Congo': 'cd', Croatia: 'hr',
+  'Czech Republic': 'cz', Denmark: 'dk', 'Dominican Republic': 'do', Egypt: 'eg', England: 'gb-eng', Estonia: 'ee', Finland: 'fi', France: 'fr', Gabon: 'ga',
+  Georgia: 'ge', Germany: 'de', Ghana: 'gh', Greece: 'gr', Guinea: 'gn', Haiti: 'ht', Hungary: 'hu', Iceland: 'is', Ireland: 'ie', Israel: 'il', Italy: 'it',
+  'Ivory Coast': 'ci', Jamaica: 'jm', Japan: 'jp', Kenya: 'ke', Latvia: 'lv', Lithuania: 'lt', Mali: 'ml', Mexico: 'mx', Montenegro: 'me', Nigeria: 'ng',
+  'New Zealand': 'nz', Norway: 'no', Philippines: 'ph', Poland: 'pl', Portugal: 'pt', 'Puerto Rico': 'pr', Romania: 'ro', Russia: 'ru', Senegal: 'sn',
+  Serbia: 'rs', Slovakia: 'sk', Slovenia: 'si', 'South Africa': 'za', 'South Korea': 'kr', 'South Sudan': 'ss', Spain: 'es', Sweden: 'se', Switzerland: 'ch',
+  Turkey: 'tr', Uganda: 'ug', Ukraine: 'ua', Venezuela: 've', Scotland: 'gb-sct', Wales: 'gb-wls', Sudan: 'sd', Tunisia: 'tn', Morocco: 'ma', Lebanon: 'lb',
+  Jordan: 'jo', 'North Macedonia': 'mk', Belarus: 'by', Albania: 'al', Kosovo: 'xk', Benin: 'bj', 'Burkina Faso': 'bf', Chad: 'td', Rwanda: 'rw',
+  Tanzania: 'tz', Mozambique: 'mz', 'Central African Republic': 'cf', 'Republic of the Congo': 'cg', Colombia: 'co', Uruguay: 'uy', Chile: 'cl', Cuba: 'cu',
+  Panama: 'pa', 'Trinidad and Tobago': 'tt', 'U.S. Virgin Islands': 'vi', Taiwan: 'tw', Indonesia: 'id', Iran: 'ir', Qatar: 'qa', Netherlands: 'nl' };
+const flagImg = (c, what) => ISO2[c] ? `<img class="flag" src="https://flagcdn.com/h20/${ISO2[c]}.png" srcset="https://flagcdn.com/h40/${ISO2[c]}.png 2x" alt="${esc(c)}" title="${esc(what)}: ${esc(c)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+function flagsHtml(r) {
+  const born = rowCountry(r);
+  const nats = (r.nations || []).filter(c => c !== born);
+  const out = [born ? flagImg(born, r.from_nationality ? 'Nationality' : 'Born in') : '', ...nats.map(c => flagImg(c, 'Nationality'))];
+  if (r.logo && r.college) out.push(`<img class="flag logo" src="${esc(r.logo)}" alt="${esc(r.school || '')}" title="College: ${esc(r.school || '')}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`);
+  return out.filter(Boolean).join('');
+}
 // international prospect (no college) vs. a college player born abroad or with another nationality
 function natClass(r) {
   if (!r.college && (r.intl || r.pro)) return 'nat-intl';   // no college stats (the 2026 sheet marks foreign-born college players intl too)
@@ -2019,7 +2039,7 @@ async function renderDrafts(year, sub) {
   </dl></details>`;
   const has = k => R.some(r => r[k] != null);
   const hasRole = has('role');
-  const nameCell = (r, i) => `<td class="name-cell ${natClass(r)}"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}>${esc(r.name)}</a></td>`;
+  const nameCell = (r, i) => `<td class="name-cell ${natClass(r)}"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}${r.photo && flagsHtml(r) ? ` data-flags="${esc(flagsHtml(r))}"` : ''}>${esc(r.name)}</a></td>`;
   // first column: the model's class rank (the sheet's own # is not shown)
   const rankCell = r => r.pred && r.pred.class_rank ? `<td class="num rank" data-v="${r.pred.class_rank}">${r.pred.class_rank}<span class="muted small">/${r.pred.class_of}</span></td>` : '<td class="num rank" data-v="9999"><span class="muted">–</span></td>';
   const idHead = `<th class="num" title="Predicted VORP rank in his draft class (main board), with scout adjustments">Class rank</th><th>Name</th>${multi ? '<th class="num">Draft</th>' : ''}${mode === 'other' ? '<th class="num" title="The board he was on next (main section), if any">Next board</th>' : ''}${mode === 'noncollege' ? '<th title="Where he played before the draft (no college stats)">Background</th>' : ''}`;
@@ -2377,7 +2397,7 @@ async function renderProspect(year, i) {
   let season = null;
   if (r.pid) { try { season = await getJSON(`data/season/players/${r.pid}.json`); } catch (e) { season = null; } }
   view.innerHTML = `<a class="back" href="#drafts/${year}">← ${year} draft</a>
-    <div class="hero">${r.photo ? `<img class="pros-photo" src="${esc(r.photo)}" alt="${esc(r.name)}" loading="lazy" referrerpolicy="no-referrer" title="Photo: ${r.intl ? 'league' : 'ESPN'} (linked from their site)" onerror="this.remove()">` : ''}<div class="who"><h2 class="${dCls(r.style.name)}">${esc(r.name)}</h2>${year < new Date().getFullYear() || (year == new Date().getFullYear() && new Date().getMonth() > 5) ? ageLine(r.Age, year, null, r.pid) : ''}<p>${year} draft · ${esc(r.Info || '')}${r.pid ? ` · <a href="https://www.basketball-reference.com/players/${r.pid[0]}/${r.pid}.html">Basketball-Reference</a>` : ''}${season ? ` · <a href="#splayer/${r.pid}">${seasonLabel(S._season ? S._season.season : 2027)} games</a>` : ''}</p></div>
+    <div class="hero">${r.photo ? `<img class="pros-photo" src="${esc(r.photo)}" alt="${esc(r.name)}" loading="lazy" referrerpolicy="no-referrer" title="Photo: ${r.intl ? 'league' : 'ESPN'} (linked from their site)" onerror="this.remove()">` : ''}${flagsHtml(r) ? `<div class="pros-flags">${flagsHtml(r)}</div>` : ''}<div class="who"><h2 class="${dCls(r.style.name)}">${esc(r.name)}</h2>${year < new Date().getFullYear() || (year == new Date().getFullYear() && new Date().getMonth() > 5) ? ageLine(r.Age, year, null, r.pid) : ''}<p>${year} draft · ${esc(r.Info || '')}${r.pid ? ` · <a href="https://www.basketball-reference.com/players/${r.pid[0]}/${r.pid}.html">Basketball-Reference</a>` : ''}${season ? ` · <a href="#splayer/${r.pid}">${seasonLabel(S._season ? S._season.season : 2027)} games</a>` : ''}</p></div>
       ${r.nba ? `<div class="stat-tiles"><div class="tile"><div class="k">NBA so far</div><div class="v">${r.nba.mpg} min/g</div><div class="small muted">${r.nba.seasons} seasons, ${r.nba.games} games · BPM ${sgn(r.nba.bpm, 1)} · VORP ${r.nba.vorp}</div></div></div>` : ''}</div>
     <div id="sty-slot"></div>
     ${roleBlock(r)}${draftProfileBlock(r, year, I, D)}${D.live || r.added ? perFortyBlock(r) : ''}`;
@@ -3235,8 +3255,13 @@ async function route() {
   document.addEventListener('mouseover', e => {
     const a = e.target.closest && e.target.closest('a[data-photo]');
     if (!a) return;
-    if (!pop) { pop = document.createElement('img'); pop.className = 'photo-pop'; pop.referrerPolicy = 'no-referrer'; pop.alt = ''; pop.onerror = hide; document.body.appendChild(pop); }
-    if (pop.src !== a.dataset.photo) pop.src = a.dataset.photo;
+    if (!pop) {
+      pop = document.createElement('div'); pop.className = 'photo-pop';
+      pop.innerHTML = '<img alt="" referrerpolicy="no-referrer"><div class="pop-flags"></div>';
+      pop.firstChild.onerror = hide; document.body.appendChild(pop);
+    }
+    if (pop.firstChild.getAttribute('src') !== a.dataset.photo) pop.firstChild.src = a.dataset.photo;
+    pop.lastChild.innerHTML = a.dataset.flags || '';   // flags: born, nationality, college logo
     const b = a.getBoundingClientRect();
     pop.style.left = `${Math.min(window.innerWidth - 110, b.right + 10) + window.scrollX}px`;
     pop.style.top = `${Math.max(4, b.top - 30) + window.scrollY}px`;
