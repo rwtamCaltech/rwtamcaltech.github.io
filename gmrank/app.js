@@ -3261,10 +3261,10 @@ async function route() {
     if (a.title) { a.dataset.tip = a.title; a.removeAttribute('title'); }
     if (!pop) {
       pop = document.createElement('div'); pop.className = 'photo-pop';
-      pop.innerHTML = '<div class="pop-left"><div class="pop-flags"></div><img alt="" referrerpolicy="no-referrer"></div><div class="pop-tip"></div>';
+      pop.innerHTML = '<div class="pop-left"><div class="pop-flags"></div><img class="pop-img" alt="" referrerpolicy="no-referrer"></div><div class="pop-tip"></div>';
       document.body.appendChild(pop);
     }
-    const img = pop.querySelector('img'), tip = pop.querySelector('.pop-tip');
+    const img = pop.querySelector('img.pop-img'), tip = pop.querySelector('.pop-tip');
     img.onerror = () => { img.style.visibility = 'hidden'; };
     img.onload = () => { if (img.getAttribute('src') === pop.dataset.want) img.style.visibility = ''; };
     if (img.getAttribute('src') !== a.dataset.photo) {   // hide the last player's photo until this one has loaded
