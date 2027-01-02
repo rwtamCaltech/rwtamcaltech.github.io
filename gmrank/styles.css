@@ -399,3 +399,5 @@ img.flag.logo { height: 18px; box-shadow: none; background: none; }
 .draft-table td.rank.rt-bench, .rt-key.rt-bench { background: linear-gradient(rgba(218,54,51,.13), rgba(218,54,51,.13)), var(--surface); }
 .draft-table td.rank.rt-none, .rt-key.rt-none { background: linear-gradient(rgba(218,54,51,.28), rgba(218,54,51,.28)), var(--surface); }
 .rt-key { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11px; margin: 1px 1px; }
+.draft-table td.rank.rt-split { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.rt-key.rt-split-key { text-decoration: underline; text-decoration-thickness: 2px; }
