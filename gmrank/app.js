@@ -2041,7 +2041,7 @@ async function renderDrafts(year, sub) {
   const hasRole = has('role');
   const nameCell = (r, i) => `<td class="name-cell ${natClass(r)}"><a class="${dCls(r.style.name)}" href="#prospect/${r._y}/${r._i}"${roleTip(r)}${r.photo ? ` data-photo="${esc(r.photo)}"` : ''}${r.photo && flagsHtml(r) ? ` data-flags="${esc(flagsHtml(r))}"` : ''}>${esc(r.name)}</a></td>`;
   // first column: the model's class rank (the sheet's own # is not shown)
-  const rankCell = r => r.pred && r.pred.class_rank ? `<td class="num rank" data-v="${r.pred.class_rank}">${r.pred.class_rank}<span class="muted small">/${r.pred.class_of}</span></td>` : '<td class="num rank" data-v="9999"><span class="muted">–</span></td>';
+  const rankCell = r => r.pred && r.pred.class_rank ? `<td class="num rank ${RANK_TIER[r.pred.tier] || ''}" data-v="${r.pred.class_rank}" title="Model tier (pre-draft): ${esc(r.pred.tier || '–')}">${r.pred.class_rank}<span class="muted small">/${r.pred.class_of}</span></td>` : '<td class="num rank" data-v="9999"><span class="muted">–</span></td>';
   const idHead = `<th class="num" title="Predicted VORP rank in his draft class (main board), with scout adjustments">Class rank</th><th>Name</th>${multi ? '<th class="num">Draft</th>' : ''}${mode === 'other' ? '<th class="num" title="The board he was on next (main section), if any">Next board</th>' : ''}${mode === 'noncollege' ? '<th title="Where he played before the draft (no college stats)">Background</th>' : ''}`;
   const idCells = (r, i) => `${rankCell(r)}${nameCell(r, i)}${multi ? `<td class="num" data-v="${r._y}"><a href="#drafts/${r._y}">${r._y}</a></td>` : ''}${mode === 'other' ? `<td class="num">${r.next_board ? `<a href="#drafts/${r.next_board}">${r.next_board}</a>` : '<span class="muted">–</span>'}</td>` : ''}${mode === 'noncollege' ? `<td class="nowrap small">${esc(background(r))}</td>` : ''}`;
   // the tables under the board repeat his Age, Pos and Info, frozen with the rank and name
@@ -2078,7 +2078,7 @@ async function renderDrafts(year, sub) {
     ${mode === 'noncollege' ? '<p class="small">Every main-board prospect without college stats: internationals (RealGM pro stats), G League Ignite, Overtime Elite, prep and others, across all drafts. <b>Class rank</b> is still his rank within his own draft class (past classes out-of-fold); sort by <b>All-class pct</b> to compare across drafts.</p>' : ''}
     ${mode === 'other' ? '<p class="small">Players who declared for that draft and withdrew (the block at the end of each sheet tab, ranked out of order). They keep their stats from that season; <b>Next board</b> is the later draft whose main board he is on. Late additions who were drafted that year stay on the main board.</p>' : ''}
     <p class="small muted"><b>NBA so far</b> reads minutes per game / BPM / total VORP over his NBA seasons since the draft (e.g. 33.5 / +1.4 / 2 = 33.5 min a game, +1.4 box plus-minus, 2.0 VORP in total). <b>Model min/g</b> and <b>Model VORP/yr</b> are our model's predictions for his first ${M ? M.years_out : 4} seasons. Boards are in order of the model's class rank (#1 first). Click any column header to sort; click again to reverse.</p>
-    <p class="small muted nat-legend"><span class="nat-key nat-intl"></span> international prospect &nbsp; <span class="nat-key nat-col"></span> college player born abroad or with another nationality${mode === 'one' ? ' (see <a href="javascript:void 0" onclick="document.querySelector(\'.birth-country\')?.scrollIntoView({behavior:\'smooth\'})">where the class is from</a>)' : ''}</p>
+    <p class="small muted nat-legend"><span class="nat-key nat-intl"></span> international prospect &nbsp; <span class="nat-key nat-col"></span> college player born abroad or with another nationality · Class rank shaded by model tier (pre-draft): ${Object.entries(RANK_TIER).map(([t, c]) => `<span class="rt-key ${c}">${esc(t)}</span>`).join(' ')}${mode === 'one' ? ' (see <a href="javascript:void 0" onclick="document.querySelector(\'.birth-country\')?.scrollIntoView({behavior:\'smooth\'})">where the class is from</a>)' : ''}</p>
     <div class="table-wrap draft-wrap"><table class="draft-table" data-t="board"><thead><tr>${idHead}<th class="num">Age</th><th class="num">Score</th><th>Pos</th>${hasRole ? '<th title="Positional role from his size and skills heatmap: offense, then who he defends when different (hover a name or this cell for the reasoning)">Role</th><th title="Body type from height and weight (BMI: 23.0 or under ectomorph, 24.6+ endomorph); ? = no real weight yet">Body</th>' : ''}<th>Info</th><th class="num">Pick</th><th class="num" title="NBA career so far (all seasons after the draft): minutes per game / BPM (minutes-weighted) / total VORP">NBA so far<br><span class="small muted">min/g · BPM · VORP</span></th><th class="num" title="Our model: minutes per game over his first seasons">Model min/g</th><th class="num" title="Our model: VORP per season">Model VORP/yr</th><th class="num" data-cmp title="Rerank model: a second model trained on where prospects actually rerank in their class (retrained every build as reranks change); his predicted class rank">Rerank model</th><th class="num" data-cmp title="Hybrid: the average of his VORP-model, rerank-model and Value set class ranks, re-ranked within the class">Hybrid</th><th class="num" title="Actual: where he reranks in his class so far (minutes, BPM and usage since the draft; see Draft reranks), to compare with the pre-draft ranks beside it">Rerank</th><th class="num" title="Predicted VORP percentile over every draft class 2016-2026">All-class pct</th><th title="Our model's PRE-DRAFT projection: tier from his all-class predicted-VORP rank (in brackets: from his class rank, when different)">Model tier (pre-draft)</th><th title="What actually happened: the same tiers applied to his real first four NBA seasons (so far, for newer classes); hover for his career">Actual tier</th><th title="Offense or defense lean of his predicted impact (predicted OBPM vs DBPM)">Lean</th><th class="num" data-cmp title="Value set: the user's scouting principles (shooting touch, skill confluences, two-way play, bigs' range and rim protection, school, team context) as points on the model's VORP per season; rank in class. Hand-set rules, not validated: hover a cell for the rules that fired">Value set</th></tr></thead><tbody>
       ${R.map((r, i) => `<tr data-q="${esc((r.name + ' ' + (r.Info || '') + ' ' + (r.Pos || '') + ' ' + (r.role ? r.role.overall + ' ' + (r.role.body || '') : '')).toLowerCase())}">${idCells(r, i)}<td class="num ${dCls(r.style.age)}">${dnum(r.Age, 1)}</td><td class="num">${dnum(r.Score, 2)}</td><td>${esc(r.Pos || '')}</td>${hasRole ? roleCells(r) : ''}
         <td class="nowrap ${dCls(r.style.info)}">${esc(r.Info || '')}</td><td class="num">${r.pick ? `${r.pick} <span class="muted small">${r.drafted_by}</span>` : '<span class="muted">–</span>'}</td>
@@ -2298,6 +2298,8 @@ function sortableTables(root, sel) {
     });
   }));
 }
+// class rank cell tinted by the model's pre-draft tier: greens for starters and up, amber for role players, reds below
+const RANK_TIER = { 'Superstar': 'rt-ss', 'Star': 'rt-star', 'Starter': 'rt-start', 'Super role player': 'rt-srp', 'Role player': 'rt-rp', 'Benchwarmer': 'rt-bench', "Won't get the chance": 'rt-none' };
 const TIER_CLS = { 'Superstar': 'good', 'Star': 'good', 'Starter': 'good', 'Super role player': '', 'Role player': '', 'Benchwarmer': 'bad', "Won't get the chance": 'bad' };
 function collegeBlock(c) {
   const pct = v => v == null ? '–' : Math.round(v * 100) + '%';
@@ -3257,14 +3259,14 @@ async function route() {
     if (!a) return;
     if (!pop) {
       pop = document.createElement('div'); pop.className = 'photo-pop';
-      pop.innerHTML = '<img alt="" referrerpolicy="no-referrer"><div class="pop-flags"></div>';
-      pop.firstChild.onerror = hide; document.body.appendChild(pop);
+      pop.innerHTML = '<div class="pop-flags"></div><img alt="" referrerpolicy="no-referrer">';   // flags above his head
+      pop.lastChild.onerror = hide; document.body.appendChild(pop);
     }
-    if (pop.firstChild.getAttribute('src') !== a.dataset.photo) pop.firstChild.src = a.dataset.photo;
-    pop.lastChild.innerHTML = a.dataset.flags || '';   // flags: born, nationality, college logo
+    if (pop.lastChild.getAttribute('src') !== a.dataset.photo) pop.lastChild.src = a.dataset.photo;
+    pop.firstChild.innerHTML = a.dataset.flags || '';   // flags: born, nationality, college logo
     const b = a.getBoundingClientRect();
     pop.style.left = `${Math.min(window.innerWidth - 110, b.right + 10) + window.scrollX}px`;
-    pop.style.top = `${Math.max(4, b.top - 30) + window.scrollY}px`;
+    pop.style.top = `${Math.max(4, b.top - 30 - (a.dataset.flags ? 26 : 0)) + window.scrollY}px`;   // sits above the row, clear of the title tooltip below
     pop.style.display = 'block';
   });
   document.addEventListener('mouseout', e => { if (e.target.closest && e.target.closest('a[data-photo]')) hide(); });
