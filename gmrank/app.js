@@ -3250,24 +3250,29 @@ async function route() {
   route();
 })();
 
-// hover a prospect's name on a draft board: his headshot (ESPN / league photo, linked) in a small popup beside the cursor
+// hover a prospect's name on a draft board: his headshot (ESPN / league photo, linked) with his flags above it, and the
+// position / usage reasoning (the name's title text, moved here so the browser's own tooltip doesn't cover it) to the right
 (() => {
   let pop = null;
   const hide = () => { if (pop) pop.style.display = 'none'; };
   document.addEventListener('mouseover', e => {
     const a = e.target.closest && e.target.closest('a[data-photo]');
     if (!a) return;
+    if (a.title) { a.dataset.tip = a.title; a.removeAttribute('title'); }
     if (!pop) {
       pop = document.createElement('div'); pop.className = 'photo-pop';
-      pop.innerHTML = '<div class="pop-flags"></div><img alt="" referrerpolicy="no-referrer">';   // flags above his head
-      pop.lastChild.onerror = hide; document.body.appendChild(pop);
+      pop.innerHTML = '<div class="pop-left"><div class="pop-flags"></div><img alt="" referrerpolicy="no-referrer"></div><div class="pop-tip"></div>';
+      document.body.appendChild(pop);
     }
-    if (pop.lastChild.getAttribute('src') !== a.dataset.photo) pop.lastChild.src = a.dataset.photo;
-    pop.firstChild.innerHTML = a.dataset.flags || '';   // flags: born, nationality, college logo
-    const b = a.getBoundingClientRect();
-    pop.style.left = `${Math.min(window.innerWidth - 110, b.right + 10) + window.scrollX}px`;
-    pop.style.top = `${Math.max(4, b.top - 30 - (a.dataset.flags ? 26 : 0)) + window.scrollY}px`;   // sits above the row, clear of the title tooltip below
-    pop.style.display = 'block';
+    const img = pop.querySelector('img'), tip = pop.querySelector('.pop-tip');
+    img.onerror = () => { img.style.visibility = 'hidden'; };
+    if (img.getAttribute('src') !== a.dataset.photo) { img.style.visibility = ''; img.src = a.dataset.photo; }
+    pop.querySelector('.pop-flags').innerHTML = a.dataset.flags || '';
+    tip.textContent = a.dataset.tip || '';
+    pop.style.display = 'flex';
+    const b = a.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = `${Math.max(4, Math.min(window.innerWidth - w - 8, b.right + 10)) + window.scrollX}px`;
+    pop.style.top = `${Math.max(4, Math.min(window.innerHeight - h - 8, b.top - 40)) + window.scrollY}px`;
   });
   document.addEventListener('mouseout', e => { if (e.target.closest && e.target.closest('a[data-photo]')) hide(); });
   window.addEventListener('hashchange', hide);
