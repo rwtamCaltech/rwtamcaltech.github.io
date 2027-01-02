@@ -3266,7 +3266,11 @@ async function route() {
     }
     const img = pop.querySelector('img'), tip = pop.querySelector('.pop-tip');
     img.onerror = () => { img.style.visibility = 'hidden'; };
-    if (img.getAttribute('src') !== a.dataset.photo) { img.style.visibility = ''; img.src = a.dataset.photo; }
+    img.onload = () => { if (img.getAttribute('src') === pop.dataset.want) img.style.visibility = ''; };
+    if (img.getAttribute('src') !== a.dataset.photo) {   // hide the last player's photo until this one has loaded
+      img.style.visibility = 'hidden'; pop.dataset.want = a.dataset.photo; img.src = a.dataset.photo;
+      if (img.complete && img.naturalWidth) img.style.visibility = '';
+    }
     pop.querySelector('.pop-flags').innerHTML = a.dataset.flags || '';
     tip.textContent = a.dataset.tip || '';
     pop.style.display = 'flex';

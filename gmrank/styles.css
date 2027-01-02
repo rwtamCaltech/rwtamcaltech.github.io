@@ -377,7 +377,7 @@ li.trade-no .trade-txt { text-decoration: line-through; opacity: 0.6; }
 .photo-pop .pop-left { width: 96px; flex: none; }
 .photo-pop .pop-tip { max-width: 380px; white-space: pre-line; font-size: 12px; line-height: 1.35; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text, inherit); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 .photo-pop .pop-tip:empty { display: none; }
-.photo-pop > img { width: 96px; height: 96px; object-fit: cover; object-position: top; border-radius: 10px; background: var(--card, #eee); box-shadow: 0 4px 14px rgba(0,0,0,.25); display: block; }
+.photo-pop .pop-left > img { width: 96px; height: 96px; object-fit: cover; object-position: top; border-radius: 10px; background: var(--card, #eee); box-shadow: 0 4px 14px rgba(0,0,0,.25); display: block; }
 .photo-pop .pop-flags { display: flex; gap: 4px; justify-content: center; align-items: center; margin-bottom: 4px; padding: 3px 4px; border-radius: 8px; background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .photo-pop .pop-flags:empty { display: none; }
 img.flag { height: 14px; width: auto; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.15); background: #fff; vertical-align: middle; }
